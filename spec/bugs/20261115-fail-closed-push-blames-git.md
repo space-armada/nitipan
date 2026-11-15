@@ -2,6 +2,11 @@
 
 **Status:** open
 
+**Estimate:** small; no open design decisions. `failClosedPush` is shared. `pushOnce` and `pushWithoutFence` in
+`push.go` call it before git runs. `leaseCheckPush` and the pre-push path in `prepush.go` call it from inside the hook,
+where "git refused" is accurate. The fix gives the helper the wording to use, so the pusher says nitipan refused and the
+hook keeps saying git refused. No test pins either message today. The regression test is new.
+
 ## Observed
 
 `failClosedPush` in `internal/cli/push.go` words both of its errors as "git refused to push, because ...". It runs when
