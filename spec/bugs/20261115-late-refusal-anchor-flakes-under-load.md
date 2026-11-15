@@ -2,8 +2,8 @@
 
 **Status:** open
 
-**Validation:** not confirmed; the failure showed once in a full `make ci` run, and the test passed 10 times in a row
-when run alone. The cause below is a reading of the test, not a reproduction.
+**Estimate:** small; one non-trivial decision. How the test learns that the node holds the anchor before the command
+gives up is a judgment call between the first two options under Fix.
 
 ## Observed
 
@@ -27,7 +27,10 @@ exposure.
 
 ## Repro
 
-Run `make ci` on a loaded machine. Not reliable. The test alone does not reproduce it.
+Run `make test TEST_PKGS=./internal/cli TEST_ARGS='-run=TestLateRefusalReleasesTheNewAnchor -count=30 -cpu=1,2'`.
+On 2026-11-15 this failed 5 times in 60 runs at `wide_test.go:540` with the same message. Each failing run took 1.3 s
+to 1.6 s. The failure is intermittent, so a single run or a short `-count` can pass. The timing cause above is still a
+reading of the code. No run has shown the order of events directly.
 
 ## Fix
 
