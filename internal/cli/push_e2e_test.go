@@ -367,15 +367,18 @@ func TestAMirrorPushInAnySpellingIsRefusedUntilTheFenceRefsAreHere(t *testing.T)
 		`git -c remote.origin.mirror=true push origin`,
 	}
 
+	r := newRig(t)
+	r.must(r.user(remoteSetup))
+
+	alpha := r.agent("alpha")
+	r.plantBrokerLease(alpha.claim("src"), 5)
+	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
+	alpha.must(t, `nit push origin main`)
+	r.snapshot()
+
 	for _, push := range pushes {
 		t.Run(push, func(t *testing.T) {
-			r := newRig(t)
-			r.must(r.user(remoteSetup))
-
-			alpha := r.agent("alpha")
-			r.plantBrokerLease(alpha.claim("src"), 5)
-			alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
-			alpha.must(t, `nit push origin main`)
+			r.restore(t)
 
 			r.must(r.user(`cd "$REPO"; git update-ref -d ` + r.fenceName("src")))
 

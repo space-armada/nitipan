@@ -354,3 +354,50 @@ Changed by this audit: the three retirements, the `WantOutput` field, the false-
 `internal/cli/fence_mode_test.go`, the removal of tests and a row in `internal/cli/push_e2e_test.go` and
 `internal/cli/push_classify_test.go`, and the renamed mirror test. No production code changed. Open: the package is still
 at 551.0 s against the 300 s target, so M2 and M3 remain.
+
+## Rig sharing (milestone M2)
+
+Date: 2026-11-16, same machine and branch. All times are from `go test -race -count=1 -json ./internal/cli`, before
+(551.0 s run of the M1 review state) and after.
+
+Five tables now build their rig once and give every row a restored copy of it. The package went from 551.03 s to 454.35 s.
+A second run of the same code through `make ci` took 439.6 s, so single runs carry about 15 s of noise at this size. The
+per-table savings below are the difference of the top-level test times of the two runs.
+
+| Test | Rows | Before (s) | After (s) | Saved (s) |
+|------|------|-----------|-----------|-----------|
+| `TestTheHookRefusesEveryChannelToTouchAnotherHoldersKeys` | 9 | 65.45 | 38.16 | 27.3 |
+| `TestTheHookPassesWhatDoesNotCollide` | 8 | 57.82 | 33.89 | 23.9 |
+| `TestAMirrorPushInAnySpellingIsRefusedUntilTheFenceRefsAreHere` | 4 | 35.59 | 13.47 | 22.1 |
+| `TestAFencedPushFailsAsTheRulesSayForEachKindOfRemote` | 5 | 32.18 | 13.36 | 18.8 |
+| `TestAHigherTokenOnTheRemoteIsRefusedBeforeGitRuns` | 2 | 10.77 | 5.90 | 4.9 |
+
+The rest is about 0.2 s per row to restore, then the git work the row exists for. A paired rig costs about 3.6 s. Each
+table pays that once. The channel and pass rows still take 1 s to 9 s each, because every ref update runs the hook, and
+the hook is a process of the test binary under the race detector. More sharing cannot reduce that.
+
+How the rows stay isolated. `rig.snapshot` copies the repository, the state directory, the home directory, and everything
+else under the rig's root except the scratch directory. `rig.restore` runs at the start of each row. It deletes all of that
+and copies the snapshot back with `cp -a`. It also empties the scratch directory, which held script files and any clone a
+row made. A row therefore starts from the same bytes whatever an earlier row did. That
+covers branches, tags, worktrees, a bare remote and its clones, git config, hooks, lease records, and fence marks. The
+agent shells survive, so the leases in the snapshot still belong to live processes. An agent holds no per-row state,
+because every script it runs is a fresh `sh` process, and none is running when a row starts. Emptying scratch is safe
+for the same reason: a script is written and run within one call, and nothing reads an earlier script's files.
+
+The rows asserted the same things before and after. Two orderings changed. In the higher-token test, the row's `git config`
+now runs after the agent's claim and commit and not before them. In the remote-failure test, `Arrange` still runs after
+the commit. The mode key is read by the push, so it does not matter whether it was set before the claim.
+
+Row independence was proven directly: each of the 28 rows of these five tables ran alone, with
+`go test -race -count=1 -v -run '^Test$/^row$' ./internal/cli`, and every one passed. A `-shuffle` run shuffles only
+top-level tests, so it is a separate check.
+
+Considered and left alone:
+
+| Lead | Why it stays |
+|------|--------------|
+| The two stray fence ref tests | Two top-level tests with two contracts. Sharing a rig means merging them under a new name, or a package-level rig. It would save about 3.6 s. |
+| The commit-refusal tests and the other single-test paired rigs of `githook_e2e_test.go` | Same reason. Each saves about 3.6 s and needs a package-level rig that tests share across top-level tests. |
+| The rows of the fence-mode tests on the wide fixture | The state is a live broker, node, two clones, and a remote. A byte copy cannot restore a running broker. A reset by hand would leave room for a row to rely on an earlier one. Each row costs 1 s to 3 s. |
+| The small broker and node leads | They save about 1 s each, and the fixtures hold live brokers. |

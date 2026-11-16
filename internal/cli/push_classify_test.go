@@ -274,14 +274,17 @@ git config uploadpack.hideRefs refs/nitipan/fence/` + r.rootSHA() + `
 // and the fence ref in others. Only a fence ref refused with a reason of its own is a host refusal.
 // Everything else must fail with git's output on screen, and must record nothing.
 func TestAFencedPushFailsAsTheRulesSayForEachKindOfRemote(t *testing.T) {
+	r := newRig(t)
+	r.must(r.user(remoteSetup))
+
+	alpha := r.agent("alpha")
+	r.plantBrokerLease(alpha.claim("src"), 5)
+	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
+	r.snapshot()
+
 	for _, test := range remoteFailureTests {
 		t.Run(test.Name, func(t *testing.T) {
-			r := newRig(t)
-			r.must(r.user(remoteSetup))
-
-			alpha := r.agent("alpha")
-			r.plantBrokerLease(alpha.claim("src"), 5)
-			alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
+			r.restore(t)
 
 			before := strings.TrimSpace(r.must(r.user(`git --git-dir "$ROOT/origin.git" rev-parse main`)).Stdout)
 
@@ -401,19 +404,22 @@ var higherTokenTests = []higherTokenTest{
 // push and the remote is left as it was. This holds in the unset and true states, where the fenced
 // attempt would have made it.
 func TestAHigherTokenOnTheRemoteIsRefusedBeforeGitRuns(t *testing.T) {
+	r := newRig(t)
+	r.must(r.user(remoteSetup))
+	r.plantFence("src", `{"version":"1.0","token":9,"path":"src","lease":"X"}`)
+
+	alpha := r.agent("alpha")
+	r.plantBrokerLease(alpha.claim("src"), 5)
+	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
+	r.snapshot()
+
 	for _, test := range higherTokenTests {
 		t.Run(test.Name, func(t *testing.T) {
-			r := newRig(t)
-			r.must(r.user(remoteSetup))
-			r.plantFence("src", `{"version":"1.0","token":9,"path":"src","lease":"X"}`)
+			r.restore(t)
 
 			if test.Config != "" {
 				r.must(r.user(`cd "$REPO"; ` + test.Config))
 			}
-
-			alpha := r.agent("alpha")
-			r.plantBrokerLease(alpha.claim("src"), 5)
-			alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
 			res := alpha.run(`nit push origin main`)
 			if res.Status != exitcode.Refused {

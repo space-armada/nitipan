@@ -89,6 +89,9 @@ type rig struct {
 	scratch string
 	bin     string
 	home    string
+
+	// snap holds the copy that restore puts back. It is empty until snapshot runs.
+	snap string
 }
 
 func newRig(t *testing.T) *rig {
@@ -138,6 +141,104 @@ nit setup git --install "$REPO" > /dev/null
 `))
 
 	return r
+}
+
+// snapshot copies everything the rig holds except the scratch directory, so that restore can return it
+// to this moment.
+//
+// It is for tests whose rows each need the same expensive setup and then change the repository, the
+// remote, or the state directory.
+//
+// The agents are not copied. Their shells keep running, so their processes and the leases they hold in
+// the snapshot stay a pair.
+func (r *rig) snapshot() {
+	r.t.Helper()
+
+	r.snap = r.t.TempDir()
+
+	for _, name := range r.restorable() {
+		copyInto(r.t, filepath.Join(r.root, name), r.snap)
+	}
+}
+
+// restore starts a row from the snapshot.
+//
+// Everything under the root is replaced by the snapshot, and the scratch directory is emptied. A row
+// therefore sees nothing an earlier row did and leaves nothing for the next. Only the agent shells
+// persist. They hold no per-row state, since each script they run is a fresh process, and none is
+// running when a row starts.
+//
+// The rig is pointed at the row's own test, so that a failure is reported by the row.
+func (r *rig) restore(t *testing.T) {
+	t.Helper()
+
+	r.t = t
+
+	entries, err := os.ReadDir(r.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, e := range entries {
+		if e.Name() == filepath.Base(r.scratch) {
+			continue
+		}
+
+		if err := os.RemoveAll(filepath.Join(r.root, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scratch, err := os.ReadDir(r.scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, e := range scratch {
+		if err := os.RemoveAll(filepath.Join(r.scratch, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snapped, err := os.ReadDir(r.snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, e := range snapped {
+		copyInto(t, filepath.Join(r.snap, e.Name()), r.root)
+	}
+}
+
+// restorable names what a snapshot keeps.
+func (r *rig) restorable() []string {
+	r.t.Helper()
+
+	entries, err := os.ReadDir(r.root)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	var names []string
+
+	for _, e := range entries {
+		if e.Name() != filepath.Base(r.scratch) {
+			names = append(names, e.Name())
+		}
+	}
+
+	return names
+}
+
+// copyInto copies src into the directory dst with cp -a, which keeps modes and times so that git sees
+// no change in the working tree it copies.
+func copyInto(t *testing.T, src, dst string) {
+	t.Helper()
+
+	out, err := exec.Command("cp", "-a", src, dst).CombinedOutput()
+	if err != nil {
+		t.Fatalf("cp -a %s %s: %v\n%s", src, dst, err, out)
+	}
 }
 
 // env builds a shell's environment from nothing, so no agent variable of the machine running the
@@ -482,9 +583,12 @@ func newPairedRig(t *testing.T) (r *rig, alpha, beta *agentShell, alphaID, betaI
 }
 
 func TestTheHookRefusesEveryChannelToTouchAnotherHoldersKeys(t *testing.T) {
+	r, alpha, beta, alphaID, _ := newPairedRig(t)
+	r.snapshot()
+
 	for _, test := range channelTests {
 		t.Run(test.Name, func(t *testing.T) {
-			r, alpha, beta, alphaID, _ := newPairedRig(t)
+			r.restore(t)
 
 			if test.Setup != "" {
 				r.must(r.user(test.Setup))
@@ -659,9 +763,12 @@ git rebase -q origin/main`,
 }
 
 func TestTheHookPassesWhatDoesNotCollide(t *testing.T) {
+	r, _, beta, _, _ := newPairedRig(t)
+	r.snapshot()
+
 	for _, test := range passTests {
 		t.Run(test.Name, func(t *testing.T) {
-			r, _, beta, _, _ := newPairedRig(t)
+			r.restore(t)
 
 			if test.Setup != "" {
 				r.must(r.user(test.Setup))

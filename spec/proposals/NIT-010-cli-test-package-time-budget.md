@@ -99,13 +99,36 @@ Both figures, the per-test durations, and the audit are in `spec/reports/2026111
 
 ### M2: Share rigs where the benefit is clear
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Cut repeated setup in the tests that remain after the audit.
 
 - Each change that shares a rig records the seconds it saves and why its rows stay isolated
 - The shared-rig tests pass with `-shuffle=on` as well as in their written order
 - The wall time after the sharing is recorded in the As built block
+
+**As built:**
+
+`go test -race -count=1 ./internal/cli` took 454.4 s after the sharing, from 551.0 s. A second run of the same code
+through `make ci` took 439.6 s. The package is about 154 s above the 300 s target, so M3 runs. The per-table savings, the
+isolation argument, and the leads left alone are in `spec/reports/20261115-nit-010-cli-test-audit.md`, section "Rig
+sharing".
+
+- Five tables now build one rig and restore it for each row: the channel and pass tables of `githook_e2e_test.go`, the
+  mirror table of `push_e2e_test.go`, and the remote-failure and higher-token tables of `push_classify_test.go`. They
+  saved 27.3 s, 23.9 s, 22.1 s, 18.8 s, and 4.9 s, 97 s in all.
+- A row starts from a byte copy of the rig as it was after setup. The copy holds the repository, the state directory,
+  the home directory, and any remote. The scratch directory is emptied too. Only the agent shells persist across rows.
+  They hold no per-row state, since each script they run is a fresh process. This is stronger than the reset by hand
+  that `fence_mode_test.go` uses for its hook-mode table, and it needed no per-row cleanup list.
+- The rest of each table's time is git work under the hook, not setup. A paired rig costs 3.6 s, and a restore 0.2 s.
+  The channel and pass tables still take 72 s, so sharing cannot reach the target alone.
+- Sharing stopped at tables. The tests that each build a paired rig on their own need a rig shared across top-level
+  tests, or a merge under a new name, for about 3.6 s each. The fence-mode rows hold a live broker that a copy cannot
+  restore. Both are recorded in the report with their reasons.
+- The package passed twice under `-shuffle=on`, with seeds 1794819278207409000 and 1794819731852224000, and once in
+  written order. `-shuffle` reorders only top-level tests, not the rows within a table. Row-order
+  independence rests on each of the 28 rows passing alone under `-run '^Test$/^row$'`.
 
 ### M3: Split the package if it still misses 300 s
 
@@ -130,6 +153,8 @@ ends at or under 300 s, this milestone is dropped, with the user's approval and 
 - 2026-11-15: The M1 audit retired three tests and moved their distinct assertions into the tests that own the same
   contracts. It kept every other e2e test, because the lookalikes proved different channels, processes, or sides of one
   exchange. No decision text changed. The package went from 564.9 s to 551.0 s, so M2 and M3 stay as written.
+- 2026-11-16: M2 shared a rig across the rows of five tables, restoring it from a byte copy for each row. The package
+  went from 551.0 s to 454.4 s, above the 300 s target. No decision text changed. M3 stays as written and runs.
 
 ## References
 
