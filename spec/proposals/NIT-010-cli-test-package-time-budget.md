@@ -37,26 +37,21 @@ The bug is `spec/bugs/20261114-cli-tests-near-go-timeout.md`.
 ## Design Decisions (Settled)
 
 - Raising `-timeout` is out. It hides the cost and does not reduce it. The testing standard rules it out.
+- The audit comes first. It names the contract each e2e test proves and that contract's primary owner. A test is retired
+  only when another test already owns its contract. Cutting time is never a reason by itself to retire a test.
+- Rigs and fixtures are shared where sharing has a clear benefit. Each change that shares a rig records what it saves,
+  such as seconds of setup per row. It also records why the rows stay isolated. Repetition is fine where sharing would
+  save little or would couple rows that should stay independent.
+- The package is split only if the audit and rig sharing do not reach the target. A split moves e2e groups into their
+  own packages, so each one gets its own timeout. Shared helpers then live in one test utility package.
+- No per-file budget. Its upkeep costs more than it buys here.
 
 ## Design Decisions (Open)
-
-### Which lever, or which combination?
-
-Each option below can stand alone. They can also combine.
-
-- Audit the package's e2e tests with `/test-audit`. Retire the ones another test already proves. This cuts cost with no
-  structural change. It needs a judgment about which contract each test owns. A wrong retirement drops coverage.
-- Split the e2e tests into their own package. The unit tests and each e2e group then get their own budget. This
-  moves test helpers and changes the layout. Shared helpers must live in one test utility package.
-- Share rigs and fixtures across table rows. The fence-mode hook table already does this. It cuts setup cost per row.
-  It couples rows through shared state, so isolation must be checked.
-- Adopt a per-file budget for the package, per the testing standard's "Per-File Budgets". This gives a measured target
-  and a gate for new tests. It does not cut the current cost by itself.
 
 ### What margin is the target?
 
 The package needs a target wall time. Candidates are 50 percent of the limit, 70 percent, or a number tied to a slower
-reference machine. The choice sets how far the options above must go.
+reference machine. The choice sets how far the work above must go, and whether the split is needed.
 
 ## Risks
 
@@ -74,6 +69,9 @@ Milestones are written once the open decisions settle.
 ## Decision Log
 
 - 2026-11-15: Drafted from the bug report. No decision is settled beyond keeping `-timeout` at its default.
+- 2026-11-15: Audit first, and retire a test only when another test owns its contract. Share rigs where the benefit is
+  clear and recorded. Split the package only if those two miss the target. No per-file budget, since its upkeep is
+  tedious for this package.
 
 ## References
 
