@@ -7,7 +7,16 @@ checkout of nitipan on branch `develop`.
 
 ## Summary
 
-In progress.
+Every test package now runs well under 300 s under `go test -race -count=1`. Before the run, the single `internal/cli`
+package took 564.9 s against go's 600 s limit. Now `internal/cli` takes 216.4 s, `internal/cli/e2e/githook` 119.4 s,
+and `internal/cli/e2e/push` 115.3 s. All three milestones ran:
+
+- M1 audit: three tests retired, each folded into the test that owns its contract. 564.9 s to 551.0 s.
+- M2 rig sharing: five tables build their rig once and restore a snapshot per row. 551.0 s to 454.4 s.
+- M3 split: the shell-rig tests moved into two e2e packages, with shared helpers in `internal/cli/clitest`.
+
+The review found that the split had opened a hole in Go's test cache, and it was fixed. NIT-010 is implemented, and
+`spec/bugs/20261114-cli-tests-near-go-timeout.md` is closed as fixed.
 
 ## Run state
 
@@ -20,7 +29,8 @@ queue it".
 | NIT-010 M2 | DONE |
 | NIT-010 M3 | DONE |
 
-No row is held or blocked. The specs live in the code repo, so every code commit is also a specs commit.
+No row is held or blocked. The specs live in the code repo, so every code commit is also a specs commit. The run is
+finished.
 
 Plan approval covers dropping M3 if M2 ends at or under 300 s. The proposal requires the user's approval for that drop.
 
@@ -267,4 +277,19 @@ refused to delete it. It is harmless.
 
 ## Status
 
-In progress.
+Changed:
+
+- Test code under `internal/cli`, in four commits on `develop`: "cli: retire three e2e tests whose contracts other tests
+  own", "cli: share one rig per e2e table and restore it before each row", "cli: move the shell rig tests into their own
+  e2e packages", and "cli: link the nit command into the e2e test binaries".
+- No production code changed.
+- NIT-010 is implemented. Its queue row moved to `history.md`. The bug is closed.
+
+Open:
+
+- `spec/proposals/NIT-005-fencing-tokens.md:956` names the old `go test ./internal/cli -run MeasureTheHook` path. It
+  records the command used on 2026-10-25 in an implemented proposal, so it was left as is. The test now lives in
+  `./internal/cli/e2e/githook`.
+- `~/Library/Caches/nitipan-clitest/nit-race` is a stale file from before the per-checkout path. It is harmless and
+  can be deleted by hand.
+- No row was held or blocked. No stash was made. No ADR candidate passed the bar.
