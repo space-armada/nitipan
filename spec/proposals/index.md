@@ -11,4 +11,4 @@
 | [NIT-007](NIT-007-session-mailbox.md) | Per-session mailboxes on the broker for cross-machine messaging | implemented |
 | [NIT-008](NIT-008-sub-lease-recall.md) | Recall a sub-lease with a deadline every reader enforces | implemented |
 | [NIT-009](NIT-009-fence-fallback-for-refusing-hosts.md) | Lease-check fallback for hosts that refuse fence refs, with a three-state fence mode per remote | implemented |
-| [NIT-010](NIT-010-cli-test-package-time-budget.md) | Bring the `internal/cli` test package back under go's test timeout with a safe margin | draft |
+| [NIT-010](NIT-010-cli-test-package-time-budget.md) | Bring the `internal/cli` test package back under go's test timeout with a safe margin | accepted |

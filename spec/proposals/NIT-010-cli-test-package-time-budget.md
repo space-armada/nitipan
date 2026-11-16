@@ -1,6 +1,6 @@
 # NIT-010: Bring the internal/cli test package back under its time budget
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-11-15
 **Updated:** 2026-11-15
 
