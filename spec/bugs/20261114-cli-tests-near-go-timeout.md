@@ -1,6 +1,6 @@
 # The `internal/cli` test package runs close to go's 10-minute test timeout
 
-**Status:** open
+**Status:** proposed; see NIT-010 (`spec/proposals/NIT-010-cli-test-package-time-budget.md`)
 
 **Estimate:** large; non-trivial design decisions. The Fix section lists four options and records no choice. Splitting
 the package moves test helpers and changes the layout. Retiring tests needs a judgment about which contracts another
