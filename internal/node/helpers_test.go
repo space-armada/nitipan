@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/space-armada/nitipan/internal/record"
 	"github.com/space-armada/nitipan/internal/state"
 	"github.com/space-armada/nitipan/internal/tlstest"
+	"github.com/space-armada/nitipan/internal/wire"
 )
 
 type localVolume struct{}
@@ -34,8 +36,79 @@ type rig struct {
 	srv   *httptest.Server
 	state string
 
+	*gate
+}
+
+// gate is shared by every rig over the same server. It holds the request intercept and counts the
+// renewals that are past the front of the server's handler, so a test can wait for them to land.
+type gate struct {
 	// intercept, when set, sees each request first. It returns true when it answered.
 	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+
+	mu       sync.Mutex
+	inflight int
+	idle     chan struct{}
+	parked   chan struct{}
+}
+
+// setParked installs a buffered channel that drainRenewals signals once, before it waits for an
+// in-flight renewal. A nil channel turns the signal off.
+func (g *gate) setParked(ch chan struct{}) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.parked = ch
+}
+
+// enterRenewal counts one renewal. The returned function must run when the request leaves the handler.
+func (g *gate) enterRenewal() func() {
+	g.mu.Lock()
+	g.inflight++
+	g.mu.Unlock()
+
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+
+		g.inflight--
+
+		if g.inflight == 0 && g.idle != nil {
+			close(g.idle)
+			g.idle = nil
+		}
+	}
+}
+
+// drainRenewals waits until no renewal is in flight. It reports false when the wait outlasts limit.
+func (g *gate) drainRenewals(limit time.Duration) bool {
+	g.mu.Lock()
+
+	if g.inflight == 0 {
+		g.mu.Unlock()
+
+		return true
+	}
+
+	if g.idle == nil {
+		g.idle = make(chan struct{})
+	}
+
+	idle, parked := g.idle, g.parked
+	g.mu.Unlock()
+
+	if parked != nil {
+		select {
+		case parked <- struct{}{}:
+		default:
+		}
+	}
+
+	select {
+	case <-idle:
+		return true
+	case <-time.After(limit):
+		return false
+	}
 }
 
 func newRig(t *testing.T) *rig {
@@ -50,9 +123,13 @@ func newRig(t *testing.T) *rig {
 
 	clock := monoclock.NewFake(time.Hour)
 	b := broker.New(broker.Config{Store: store, Term: 5 * time.Minute, Keepalive: 30 * time.Millisecond, Clock: clock, Version: "test"})
-	r := &rig{t: t, b: b, store: store, clock: clock}
+	r := &rig{t: t, b: b, store: store, clock: clock, gate: &gate{}}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == wire.PathRenew {
+			defer r.enterRenewal()()
+		}
+
 		if f := r.intercept.Load(); f != nil && (*f)(w, req) {
 			return
 		}

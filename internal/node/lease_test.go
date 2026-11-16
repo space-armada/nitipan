@@ -206,7 +206,8 @@ func (lr *leaseRig) waitNotice(substr string) *record.Notice {
 	return found
 }
 
-// blockRenewals makes the broker refuse renewals, so the node cannot renew.
+// blockRenewals makes the broker refuse renewals, so the node cannot renew. Blocking returns only
+// once every renewal that was already past the intercept has left the broker.
 func (lr *leaseRig) blockRenewals(block bool) {
 	if !block {
 		lr.intercept.Store(nil)
@@ -225,6 +226,77 @@ func (lr *leaseRig) blockRenewals(block bool) {
 	}
 
 	lr.intercept.Store(&f)
+
+	// A renewal past the intercept check would otherwise reach the broker after the caller moves the
+	// clock. This can run off the test goroutine, so it reports with Errorf, not Fatalf.
+	if !lr.drainRenewals(5 * time.Second) {
+		lr.t.Errorf("a renewal was still in flight 5s after renewals were blocked")
+	}
+}
+
+func TestBlockingRenewalsWaitsForARenewalAlreadyInFlight(t *testing.T) {
+	lr := newLeaseRig(t, nil)
+
+	parked := make(chan struct{}, 1)
+	lr.setParked(parked)
+
+	var (
+		held    = make(chan struct{}, 1)
+		release = make(chan struct{})
+		once    sync.Once
+	)
+
+	open := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(open)
+
+	hook := func(_ http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path == wire.PathRenew {
+			select {
+			case held <- struct{}{}:
+			default:
+			}
+
+			select {
+			case <-release:
+			case <-req.Context().Done():
+			}
+		}
+
+		return false
+	}
+	lr.intercept.Store(&hook)
+
+	grantedLease(t, mustReply(lr.claim(anchorA, "/work/a", record.LivenessProcess)))
+
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no renewal reached the intercept")
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		lr.blockRenewals(true)
+	}()
+
+	select {
+	case <-parked:
+	case <-done:
+		t.Fatal("blockRenewals returned while a renewal was still in flight")
+	case <-time.After(5 * time.Second):
+		t.Fatal("blockRenewals neither returned nor waited")
+	}
+
+	open()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blockRenewals did not return after the renewal finished")
+	}
 }
 
 func TestNodeRenewsEveryHoldersLeasesInOneHeartbeat(t *testing.T) {
@@ -413,7 +485,7 @@ func newOtherNode(t *testing.T, lr *leaseRig) *leaseRig {
 	opts.Clock = lr.clock
 	opts.Checker = &liveness.Checker{Procs: lr.table, Local: opts.Machine}
 
-	other := &rig{t: t, b: lr.b, store: lr.store, clock: lr.clock, srv: lr.srv, state: opts.StateDir}
+	other := &rig{t: t, b: lr.b, store: lr.store, clock: lr.clock, srv: lr.srv, state: opts.StateDir, gate: lr.gate}
 
 	return &leaseRig{rig: other, table: lr.table, run: other.start(opts)}
 }
