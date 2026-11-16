@@ -401,3 +401,16 @@ Considered and left alone:
 | The commit-refusal tests and the other single-test paired rigs of `githook_e2e_test.go` | Same reason. Each saves about 3.6 s and needs a package-level rig that tests share across top-level tests. |
 | The rows of the fence-mode tests on the wide fixture | The state is a live broker, node, two clones, and a remote. A byte copy cannot restore a running broker. A reset by hand would leave room for a row to rely on an earlier one. Each row costs 1 s to 3 s. |
 | The small broker and node leads | They save about 1 s each, and the fixtures hold live brokers. |
+
+## Test locations after the split
+
+The audit's file names are the ones before the split. The shell rig tests moved to their own test packages. The rig, which
+the sections above call `rig`, is `clitest.Rig` in `internal/cli/clitest`.
+
+| Audited file | Now |
+|--------------|-----|
+| `githook_e2e_test.go` | `internal/cli/e2e/githook/githook_test.go`. The rig moved to `internal/cli/clitest/rig.go`. |
+| `githook_cost_test.go` | `internal/cli/e2e/githook/cost_test.go`. |
+| `push_e2e_test.go` | The rig tests are in `internal/cli/e2e/push/push_test.go`. The fence key unit tests are in `internal/cli/fencekey_test.go`. |
+| `push_classify_test.go` | The remote-failure and higher-token tables are in `internal/cli/e2e/push/push_test.go`. The classifier table and the collateral-rejection test stay in `internal/cli`. |
+| `fence_mode_test.go` | The hook-mode table is in `internal/cli/e2e/push/push_test.go`. The rest stays in `internal/cli`, because it uses the wide fixture. |

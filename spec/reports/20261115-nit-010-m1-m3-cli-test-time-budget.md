@@ -18,7 +18,7 @@ queue it".
 |-----------|------------|
 | NIT-010 M1 | DONE |
 | NIT-010 M2 | DONE |
-| NIT-010 M3 | IN PROGRESS |
+| NIT-010 M3 | DONE |
 
 No row is held or blocked. The specs live in the code repo, so every code commit is also a specs commit.
 
@@ -164,7 +164,70 @@ Bugs found: none. ADR candidates: none. Unowned test failures: none.
 
 ## M3: Split the package if it still misses 300 s
 
-Queued.
+Commit: "cli: move the shell rig tests into their own e2e packages".
+
+M2 ended at 454.4 s, above 300 s, so M3 ran. The shell-rig tests moved out of `internal/cli` into two test packages, so
+each gets its own go timeout. Times are `go test -race -count=1 <pkg>`, run one at a time, with all tests passing:
+
+| Package | Time |
+|---------|------|
+| `internal/cli` | 216.4 s |
+| `internal/cli/e2e/githook` | 119.4 s |
+| `internal/cli/e2e/push` | 115.3 s |
+
+A later `make ci`, with the three packages running in parallel, measured 216.4 s, 116.1 s, and 113.9 s.
+
+Layout:
+
+- `internal/cli/clitest` holds the shared helpers: the rig, the agent shells, the remote and fence helpers, the env
+  names, and the assertions. It does not import `cli`, so `internal/cli`'s own tests can use it too.
+- `internal/cli/clitest/nit` is a small `main` that does what the old `runAsNitipan` re-exec did. It calls the existing
+  exported `cli.Execute` with the same fake process table.
+- `internal/cli/e2e/githook` holds the channel and pass tables, the rebase and salvage tests, and the opt-in rebase cost
+  measurement.
+- `internal/cli/e2e/push` holds the real-hook push tests, the remote-failure and higher-token tables, and the hook-mode
+  table.
+- `internal/cli` keeps every test that needs package internals: the broker-and-node fixture tests, the race subprocess
+  tests, the classifier table, one collateral-rejection rig test, and the fence key unit tests in the new
+  `fencekey_test.go`.
+
+No production export was added.
+
+Best guesses from the implementer:
+
+- Rig tests run a built `nit` command instead of re-executing the test binary. A re-exec would need the dispatch copied
+  into each package's `TestMain`, which the proposal's "no copies across packages" rules out. The review compared the
+  command with the old `runAsNitipan` line by line and found the same behavior. The `NITIPAN_TEST_AS_NITIPAN` switch is
+  gone, since the built command is always nitipan.
+- The command is built with `-race` when the test binary has it, so the subprocess keeps its race checking. The review
+  confirmed the detection with a scratch module.
+- The broker-and-node tests stayed in `internal/cli`, because their fixture is internal. That leaves 84 s of margin.
+- The bug file kept its original "large" estimate line when closed.
+
+Review findings and dispositions:
+
+- `clitest.Cleanup` was exported but called only from `clitest.Main`. Fixed, folded into the next finding.
+- The command was built into a temp dir that `Cleanup` removed after `m.Run`. A `-timeout` panic, an `os.Exit` inside a
+  test, or a kill skipped the cleanup and left a race-built binary in `$TMPDIR`. The trace confirmed it. Fixed:
+  `NitBinary` builds into a fixed per-user path under `os.UserCacheDir()`, through a temp file renamed over the target.
+  Nothing needs cleanup, concurrent packages never see a partial binary, and every test binary rebuilds, so the copy
+  never goes stale. `Cleanup`, `Main`, and the e2e packages' `TestMain` functions are gone. `make ci` ran both e2e
+  packages concurrently and passed. No regression test was added, since a leak on a killed process cannot be asserted
+  from inside that process.
+- A comment in `cost_test.go` still said the test binary records the machine. Fixed.
+- `spec/proposals/NIT-005-fencing-tokens.md:956` still names `go test ./internal/cli -run MeasureTheHook`. Left as is. It
+  sits in a Decision Log entry of an implemented proposal, which records the command used on 2026-10-25. NIT-010's M3
+  As built block gives the new path.
+- The ADR check found the diff consistent with ADR-09 and ADR-05. The implementer's ADR candidate failed the "What
+  Earns an ADR" bar. It is an easily reversed test layout mechanism, not an architecture decision. Not recorded.
+
+Checks: `make fmt` clean. `make ci` passed with 0 lint issues. Each new package passed once under `-shuffle=on` (githook
+seed 1794822497198388000, push seed 1794822615661589000). `proposals.py check` reported only the row-finishing work.
+`proposals.py freeze` was clean.
+
+The bug `spec/bugs/20261114-cli-tests-near-go-timeout.md` is closed as fixed, and `spec/bugs/index.md` says so.
+
+Bugs found: none. ADR candidates: none recorded. Unowned test failures: none.
 
 ## Status
 

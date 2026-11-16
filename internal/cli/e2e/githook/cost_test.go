@@ -1,4 +1,4 @@
-package cli
+package githook
 
 import (
 	"os"
@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/space-armada/nitipan/internal/cli/clitest"
 )
 
 const (
@@ -19,15 +21,15 @@ const (
 // TestMeasureTheHookOnALongRebase times a rebase of a long branch with and without the hook. It
 // only runs when asked, since a timing is no assertion. Run it with
 //
-//	NITIPAN_MEASURE_REBASE=1 go test ./internal/cli -run MeasureTheHook -v
+//	NITIPAN_MEASURE_REBASE=1 go test ./internal/cli/e2e/githook -run MeasureTheHook -v
 func TestMeasureTheHookOnALongRebase(t *testing.T) {
 	if os.Getenv(measureEnv) == "" {
 		t.Skip("set " + measureEnv + " to time a rebase")
 	}
 
-	r, _, beta, _, _ := newPairedRig(t)
+	r, _, beta, _, _ := clitest.NewPairedRig(t)
 
-	r.must(r.user(`cd "$REPO"
+	r.Must(r.User(`cd "$REPO"
 git checkout -q -b long main
 for i in $(seq 1 ` + strconv.Itoa(measureCommits) + `); do
 	echo $i > docs/f$i.txt
@@ -39,17 +41,17 @@ echo base >> README
 git commit -qam base
 git checkout -q long`))
 
-	original := r.refs("long")[0]
+	original := r.Refs("long")[0]
 
 	rewind := func() {
-		r.must(r.user(`cd "$REPO"; git checkout -q long; git reset -q --hard ` + original))
+		r.Must(r.User(`cd "$REPO"; git checkout -q long; git reset -q --hard ` + original))
 	}
 
 	rebase := func() time.Duration {
 		rewind()
 
 		start := time.Now()
-		res := beta.run(`git rebase -q onto`)
+		res := beta.Run(`git rebase -q onto`)
 		took := time.Since(start)
 
 		if res.Status != 0 {
@@ -70,28 +72,28 @@ git checkout -q long`))
 			took[len(took)-1], measureCommits)
 	}
 
-	r.must(r.user(`nit setup git --uninstall "$REPO" > /dev/null`))
+	r.Must(r.User(`nit setup git --uninstall "$REPO" > /dev/null`))
 	measure("without the hook")
 
-	r.must(r.user(`nit setup git --install "$REPO" > /dev/null`))
+	r.Must(r.User(`nit setup git --install "$REPO" > /dev/null`))
 	measure("with the hook, a claude lease")
 
-	r.plantOpencodeSession(t)
-	t.Logf("the planted session lease reads:\n%s", r.must(r.user(`nit list`)).Stdout)
+	plantOpencodeSession(t, r)
+	t.Logf("the planted session lease reads:\n%s", r.Must(r.User(`nit list`)).Stdout)
 	measure("with the hook, plus an opencode session lease")
 }
 
 // plantOpencodeSession gives the state directory a lease of liveness kind session whose judgement
 // ends at opencode's database, the path that runs sqlite3. The session is suspended in the database,
 // so the sweep that every locked call runs keeps its execution mark under the dead host.
-func (r *rig) plantOpencodeSession(t *testing.T) {
+func plantOpencodeSession(t *testing.T, r *clitest.Rig) {
 	t.Helper()
 
 	if _, err := exec.LookPath("sqlite3"); err != nil {
 		t.Skip("sqlite3 is not installed")
 	}
 
-	dbDir := filepath.Join(r.home, ".local", "share", "opencode")
+	dbDir := filepath.Join(r.Home, ".local", "share", "opencode")
 	if err := os.MkdirAll(dbDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func (r *rig) plantOpencodeSession(t *testing.T) {
 	mark := `{"version":"1.0","agent":"opencode","session":"` + session + `","pid":99999,` +
 		`"start":{"platform":"darwin","sec":1700000000},"written_at":"2026-10-25T00:00:00Z"}`
 
-	dir := filepath.Join(r.state, "sessions", "executing")
+	dir := filepath.Join(r.State, "sessions", "executing")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +122,14 @@ func (r *rig) plantOpencodeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lib := filepath.Join(r.repo, "lib")
+	lib := filepath.Join(r.Repo, "lib")
 	id := "01JAAAAAAAAAAAAAAAAAAAAAAB"
 	lease := `{"version":"1.0","id":"` + id + `","footprint":[{"type":"path","path":"` + lib + `"}],"clear_when_dead":true,` +
 		`"liveness":"session","machine":` + machineJSON(t) + `,"holder":{"agent":"opencode","session_id":"` + session + `",` +
 		`"pid":99999,"start":{"platform":"darwin","sec":1700000000}},"reach":"machine","domain":{"kind":"path",` +
 		`"checkout":"` + lib + `","keys":[{"path":"` + lib + `"}]},"acting_for":"someone","acquired_at":"2026-10-25T00:00:00Z"}`
 
-	leases := filepath.Join(r.state, "leases")
+	leases := filepath.Join(r.State, "leases")
 	if err := os.MkdirAll(leases, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +139,7 @@ func (r *rig) plantOpencodeSession(t *testing.T) {
 	}
 }
 
-// machineJSON is the machine the test binary would record for itself.
+// machineJSON is the machine the nitipan command records for itself.
 func machineJSON(t *testing.T) string {
 	t.Helper()
 

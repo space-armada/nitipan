@@ -132,7 +132,7 @@ sharing".
 
 ### M3: Split the package if it still misses 300 s
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Move e2e groups into their own packages, so each gets its own timeout. This runs only if M2 ends above 300 s. If M2
 ends at or under 300 s, this milestone is dropped, with the user's approval and a Decision Log entry.
@@ -141,6 +141,44 @@ ends at or under 300 s, this milestone is dropped, with the user's approval and 
   As built block
 - Shared test helpers live in one test utility package, with no copies across packages
 - `make ci` passes
+
+**As built:**
+
+The shell rig tests moved into two test packages, so each has its own go timeout. `go test -race -count=1` of each
+package alone took these times on 2026-11-16, with every test passing. The three together are 451 s, against 454.4 s
+before the split, so the split moved the work without changing its cost.
+
+| Package | Time | Holds |
+|---------|------|-------|
+| `internal/cli` | 216.4 s | Everything that was not moved, including the wide fixture tests, the fence modes on the wide fixture, and the race subprocess tests. |
+| `internal/cli/e2e/githook` | 119.4 s | The channel and pass tables, the rebase and salvage tests, and the opt-in rebase timing test. |
+| `internal/cli/e2e/push` | 115.3 s | The real-hook push tests, the remote-failure and higher-token tables, and the hook-mode table. |
+
+`make ci` passed, and ran the three packages in parallel at 215.8 s, 116.6 s, and 113.8 s. Each new package passed once
+under `-shuffle=on`, with seeds 1794822497198388000 and 1794822615661589000. `internal/cli` has 84 s of margin under the
+target, and the two new packages about 180 s. Where each audited test went is in `spec/reports/20261115-nit-010-cli-test-audit.md`,
+section "Test locations after the split".
+
+- The shared helpers are in `internal/cli/clitest`. It holds the rig, its agent shells, the remote and fence helpers,
+  the env names, the fake process table's start times, and the two assertions that both the rig packages and `internal/cli`
+  use. `internal/cli` reaches the assertions and the start times through it, so there is one copy of each.
+- A rig test no longer re-runs the test binary as `nit`. `clitest.NitBinary` builds `internal/cli/clitest/nit`, a small
+  command that calls the exported `Execute` with the same environment-driven fake process table that `runAsNitipan`
+  had. It builds once per test binary, with `-race` when the test binary has it. The build goes to a fixed path in the
+  user's cache directory, one file for each race setting. Each build writes a file of its own and renames it over that
+  path, so packages that build at once never see a partial binary. An earlier draft built into a temporary directory
+  that `TestMain` removed. A timeout panic, an `os.Exit` in a test, or a kill skips that removal and leaves a race-built
+  binary behind, so the fixed path replaced it. No package needs a `TestMain` for this, and none copies the dispatch.
+  The alternative was a copy of `runAsNitipan` in each package, since `clitest` cannot import `cli` and also be used by
+  the tests inside `cli`.
+- The split adds no export to production code. The new command and the helpers use only `Deps` and `Execute`, which
+  were already exported. `clitest` exports only what the three test packages call.
+- Three tests that mix the rig with `cli` internals stayed in `internal/cli`. They are the classifier table, the
+  collateral-rejection test, and the fence key unit tests, which call unexported functions. The wide fixture tests stayed
+  as well, since the fixture is internal.
+- The old environment switch `NITIPAN_TEST_AS_NITIPAN` is gone, because the built command is always nitipan.
+  Developers run the opt-in rebase timing test as `NITIPAN_MEASURE_REBASE=1 go test ./internal/cli/e2e/githook -run MeasureTheHook -v`.
+- The bug `spec/bugs/20261114-cli-tests-near-go-timeout.md` is closed.
 
 ## Decision Log
 
@@ -155,6 +193,11 @@ ends at or under 300 s, this milestone is dropped, with the user's approval and 
   exchange. No decision text changed. The package went from 564.9 s to 551.0 s, so M2 and M3 stay as written.
 - 2026-11-16: M2 shared a rig across the rows of five tables, restoring it from a byte copy for each row. The package
   went from 551.0 s to 454.4 s, above the 300 s target. No decision text changed. M3 stays as written and runs.
+
+- 2026-11-16: M3 moved the shell rig tests into `internal/cli/e2e/githook` and `internal/cli/e2e/push`, with their
+  helpers in `internal/cli/clitest`. The three packages took 216.4 s, 119.4 s, and 115.3 s, each under the 300 s target.
+  No decision text changed. The rig tests run a test command built into the user's cache directory in place of the test
+  binary, so no package copies the dispatch.
 
 ## References
 

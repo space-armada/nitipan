@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/space-armada/nitipan/internal/broker"
+	"github.com/space-armada/nitipan/internal/cli/clitest"
 	"github.com/space-armada/nitipan/internal/config"
 	"github.com/space-armada/nitipan/internal/handoff"
 	"github.com/space-armada/nitipan/internal/keys"
@@ -33,7 +34,7 @@ type okVolume struct{}
 
 func (okVolume) Local(string) error { return nil }
 
-const nodePID = 9000
+const nodePID = clitest.NodePID
 
 // wideFixture is a broker over httptest and the machines whose nodes connect to it.
 type wideFixture struct {

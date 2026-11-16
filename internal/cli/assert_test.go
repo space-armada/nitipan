@@ -1,8 +1,14 @@
 package cli
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/space-armada/nitipan/internal/cli/clitest"
+)
+
+var (
+	wantContains = clitest.WantContains
+	wantAbsent   = clitest.WantAbsent
 )
 
 func wantStatus(t *testing.T, res result, want int) {
@@ -10,26 +16,6 @@ func wantStatus(t *testing.T, res result, want int) {
 
 	if res.Status != want {
 		t.Fatalf("status = %d, want %d\nstdout: %s\nstderr: %s", res.Status, want, res.Stdout, res.Stderr)
-	}
-}
-
-func wantContains(t *testing.T, what, got string, subs ...string) {
-	t.Helper()
-
-	for _, sub := range subs {
-		if !strings.Contains(got, sub) {
-			t.Errorf("%s %q does not contain %q", what, got, sub)
-		}
-	}
-}
-
-func wantAbsent(t *testing.T, what, got string, subs ...string) {
-	t.Helper()
-
-	for _, sub := range subs {
-		if strings.Contains(got, sub) {
-			t.Errorf("%s %q contains %q", what, got, sub)
-		}
 	}
 }
 
