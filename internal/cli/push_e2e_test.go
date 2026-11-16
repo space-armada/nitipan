@@ -487,3 +487,24 @@ func TestAnAgentCannotPushAFenceRefItsLeasesDoNotCallFor(t *testing.T) {
 
 	r.must(r.user(`cd "$REPO"; ` + extra))
 }
+
+// A branch git rejects as behind drops out of the hook's input, which leaves a fence ref that no branch
+// carries. The refusal must then name a rejected branch as a possible cause, but only when the leases
+// call for the fence ref. A fence ref no lease calls for gets no such hint.
+func TestAHookRefusalOfALoneFenceRefNamesABehindBranchOnlyWhenTheLeasesCallForIt(t *testing.T) {
+	r := newRig(t)
+	r.must(r.user(remoteSetup))
+
+	alpha := r.agent("alpha")
+	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+
+	called := alpha.run(`git push origin HEAD:` + r.fenceName("src"))
+	if called.Status == 0 || !strings.Contains(called.Stderr, "a branch in this push may have been rejected as behind") {
+		t.Fatalf("a fence ref the leases call for must carry the hint: status %d\n%s", called.Status, called.Stderr)
+	}
+
+	stray := alpha.run(`git push origin HEAD:refs/nitipan/fence/` + r.rootSHA() + `/%00`)
+	if stray.Status == 0 || strings.Contains(stray.Stderr, "rejected as behind") {
+		t.Fatalf("a fence ref no lease calls for must not carry the hint: status %d\n%s", stray.Status, stray.Stderr)
+	}
+}

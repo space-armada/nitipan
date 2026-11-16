@@ -200,7 +200,7 @@ func (a *app) runPrePush(remote, url string) error {
 		return err
 	}
 
-	return a.requireFences(g, remote, carried, an.Plan)
+	return a.requireFences(g, remote, carried, an.Plan, an.Keys)
 }
 
 // carriedFences lists the fence refs a push creates or updates, by ref name.
@@ -220,7 +220,7 @@ func carriedFences(pushed []pushedRef) map[string]string {
 // push that carries any fence ref the plan does not call for. An agent could otherwise push a fence ref
 // with an arbitrary token and lock out every other holder. The user's own terminal is not held to the
 // plan, since it holds no lease and is never refused for lack of a fence.
-func (a *app) requireFences(g *pushGit, remote string, carried map[string]string, plan fenceplan.Plan) error {
+func (a *app) requireFences(g *pushGit, remote string, carried map[string]string, plan fenceplan.Plan, keys []fenceplan.Key) error {
 	var (
 		lacking []string
 		extra   []string
@@ -254,14 +254,38 @@ func (a *app) requireFences(g *pushGit, remote string, carried map[string]string
 
 	switch {
 	case len(extra) > 0:
-		return &refusedError{text: fmt.Sprintf("git refused to push to %s. The push carries fence refs that the leases you hold do not "+
-			"call for: %s. Only nitipan push writes fence refs, and only for your own keys", remote, strings.Join(extra, ", "))}
+		text := fmt.Sprintf("git refused to push to %s. The push carries fence refs that the leases you hold do not "+
+			"call for: %s. Only nitipan push writes fence refs, and only for your own keys", remote, strings.Join(extra, ", "))
+
+		if allCalledFor(extra, keys) {
+			text += ". Your leases do call for them, so a branch in this push may have been rejected as behind " + remote +
+				" and left out of this check. Fetch and rebase, then use nitipan push"
+		}
+
+		return &refusedError{text: text}
 	case len(lacking) > 0:
 		return &refusedError{text: fmt.Sprintf("git refused to push to %s. The push touches paths that a broker lease fences, "+missingFencesPhrase+
 			": %s. Push with: nitipan push %s <branch>", remote, strings.Join(lacking, ", "), remote)}
 	}
 
 	return nil
+}
+
+// allCalledFor says whether a key the agent holds covers every one of the fence refs. A hostile fence
+// ref is never one of them, so the hint about a behind branch is not offered for it.
+func allCalledFor(names []string, keys []fenceplan.Key) bool {
+	for _, name := range names {
+		ref, err := fenceref.Parse(name)
+		if err != nil {
+			return false
+		}
+
+		if len(fenceplan.Covering(keys, fenceplan.RefPush{Roots: []string{ref.Root}}, ref.Path)) == 0 {
+			return false
+		}
+	}
+
+	return len(names) > 0
 }
 
 // guardFenceSync refuses any push to a remote that holds a fence ref this clone lacks, or holds at

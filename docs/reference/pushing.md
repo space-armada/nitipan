@@ -49,6 +49,12 @@ token to the refs under its keys. The fence refs go by SHA with `--force-with-le
 the check and the write one step. A push that loses the compare-and-swap to a sibling push fetches again and retries, up
 to five times. It then reports contention, exit status 13.
 
+An atomic push fails as a whole when one branch is not a fast-forward. When the push has fence writes, `nitipan push`
+checks each unforced branch against the remote's tip before it runs git. A branch that is behind ends the push with
+exit status 3 and the advice to fetch and rebase. Git is never run. If the remote moves after that check, git rejects
+the branch and the hook refuses the lone fence ref. The hook's refusal then adds that a branch may have been rejected as
+behind, but only when the agent's own leases call for that fence ref.
+
 A refusal says the lease was granted to another session, and says to report to the user. With no refspec, the current
 branch is pushed. A refspec is a branch, `<src>:<dst>`, or `:<dst>` to delete, with `+` to force. No pattern is
 accepted. Run as your own terminal, with no agent above it, `nitipan push` is a plain git push.

@@ -250,10 +250,10 @@ git fetch -q origin
 `))
 		},
 		BranchMoves: true,
-		// Git leaves a branch it rejects out of the hook's input. The hook then sees a fence ref that no
-		// branch calls for, and refuses it before the remote is asked.
-		WantFailure: "git did not push",
-		WantOutput:  []string{"do not call for", "error: failed to push some refs"},
+		// The pusher compares the remote tip with the branch before it runs git. It says the branch is
+		// behind and never reaches the hook, which would call the fence ref one the leases do not call for.
+		WantFailure: "nitipan did not push",
+		WantOutput:  []string{"refs/heads/main is behind origin", "Fetch and rebase"},
 	},
 	{
 		Name: "a lock held on the fence ref",

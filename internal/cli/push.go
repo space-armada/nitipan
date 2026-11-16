@@ -260,6 +260,12 @@ func (a *app) pushOnce(g *pushGit, h adapter.Holder, remote, url string, specs [
 		return err
 	}
 
+	if len(an.Plan.Writes) > 0 {
+		if err := a.refuseBehindBranches(g, remote, view, specs); err != nil {
+			return err
+		}
+	}
+
 	args, err := a.fencedArgs(g, view, specs, an.Plan)
 	if err != nil {
 		return err
@@ -275,6 +281,32 @@ func (a *app) pushOnce(g *pushGit, h adapter.Holder, remote, url string, specs [
 		if _, err := g.run("", nil, "update-ref", name, sha); err != nil {
 			a.warn(fmt.Errorf("recording the fence ref %s locally: %w", name, err))
 		}
+	}
+
+	return nil
+}
+
+// refuseBehindBranches stops a fenced push whose branch is not a fast-forward of the remote's tip.
+// Git would reject that branch and leave it out of the pre-push hook's input, which would then
+// misreport the fence ref as one the leases do not call for. An atomic push fails as a whole, so one
+// behind branch is enough. A push with no fence writes goes without --atomic and is left to git.
+//
+// A remote tip this clone lacks is not checked here. The analysis already failed closed on it.
+func (a *app) refuseBehindBranches(g *pushGit, remote string, view remoteView, specs []pushSpec) error {
+	for _, s := range specs {
+		old := view.Heads[s.Ref]
+
+		if s.Src == "" || old == "" || strings.HasPrefix(s.Text, "+") || !strings.HasPrefix(s.Ref, branchPrefix) {
+			continue
+		}
+
+		_, err := g.run("", nil, "merge-base", "--is-ancestor", old, s.Src)
+		if err == nil || gitfence.ExitCode(err) != 1 {
+			continue
+		}
+
+		return &refusedError{text: fmt.Sprintf("nitipan did not push to %s. %s is behind %s, because the remote holds commits "+
+			"that this push lacks. Fetch and rebase, then push again", remote, s.Ref, remote)}
 	}
 
 	return nil
