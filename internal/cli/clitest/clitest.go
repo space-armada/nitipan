@@ -1,6 +1,8 @@
 package clitest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,13 +69,14 @@ var nit struct {
 
 // NitBinary builds the nitipan command for the tests, once per test binary, and returns its path. The
 // command runs the real entry point with the fake process table that the environment describes. It is
-// built with the race detector when the test binary was, so a rig test keeps the checking it had when
-// the test binary acted as nitipan.
+// built with the race detector when the test binary was, so the rig tests get the same checking as the
+// rest of the suite.
 //
 // The build goes to a fixed path in the user's cache directory, one file for each of the two race
-// settings, so that no run leaves a stray copy behind however it ends. Each build writes to a file of
-// its own and renames it over the fixed path. Packages that build at the same time never see a partial
-// binary, and a process that already runs the old file keeps it.
+// settings in each checkout, so that no run leaves a stray copy behind however it ends. The path holds
+// a hash of the checkout's root, so two checkouts never rename their binaries over each other. Each
+// build writes to a file of its own and renames it over the fixed path. Packages that build at the same
+// time never see a partial binary, and a process that already runs the old file keeps it.
 func NitBinary(t *testing.T) string {
 	t.Helper()
 
@@ -92,7 +95,14 @@ func buildNit() (string, error) {
 		return "", fmt.Errorf("finding the cache directory: %w", err)
 	}
 
-	dir := filepath.Join(cache, "nitipan-clitest")
+	root, err := moduleRoot()
+	if err != nil {
+		return "", err
+	}
+
+	sum := sha256.Sum256([]byte(root))
+
+	dir := filepath.Join(cache, "nitipan-clitest", hex.EncodeToString(sum[:8]))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("creating %s: %w", dir, err)
 	}
@@ -122,6 +132,28 @@ func buildNit() (string, error) {
 	}
 
 	return path, nil
+}
+
+// moduleRoot finds the root of the checkout that the test runs in. A test runs in its package's
+// directory, so the root is the nearest parent that holds go.mod.
+func moduleRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("finding the working directory: %w", err)
+	}
+
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("finding go.mod above the test directory")
+		}
+
+		dir = parent
+	}
 }
 
 func raceEnabled() bool {

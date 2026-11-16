@@ -163,14 +163,26 @@ section "Test locations after the split".
   the env names, the fake process table's start times, and the two assertions that both the rig packages and `internal/cli`
   use. `internal/cli` reaches the assertions and the start times through it, so there is one copy of each.
 - A rig test no longer re-runs the test binary as `nit`. `clitest.NitBinary` builds `internal/cli/clitest/nit`, a small
-  command that calls the exported `Execute` with the same environment-driven fake process table that `runAsNitipan`
+  command that runs `nitlink.Run`, which calls the exported `Execute` with the same environment-driven fake process table that `runAsNitipan`
   had. It builds once per test binary, with `-race` when the test binary has it. The build goes to a fixed path in the
-  user's cache directory, one file for each race setting. Each build writes a file of its own and renames it over that
-  path, so packages that build at once never see a partial binary. An earlier draft built into a temporary directory
+  user's cache directory, one file for each race setting in each checkout. The directory name holds a short hash of the
+  checkout's root, found from the nearest `go.mod` above the test's working directory. Two checkouts, such as a worktree
+  and the main tree, then never rename their binaries over each other. Each build writes a file of its own and renames
+  it over that path, so packages that build at once never see a partial binary. An earlier draft built into a temporary directory
   that `TestMain` removed. A timeout panic, an `os.Exit` in a test, or a kill skips that removal and leaves a race-built
   binary behind, so the fixed path replaced it. No package needs a `TestMain` for this, and none copies the dispatch.
   The alternative was a copy of `runAsNitipan` in each package, since `clitest` cannot import `cli` and also be used by
   the tests inside `cli`.
+- Go's test cache cannot see the subprocess build, so the first split left a hole. The e2e packages did not depend on
+  `internal/cli`, and a change to production code could be served as `(cached)`. A blank import did not close it. The
+  cache key is the hash of the linked test binary, and the linker drops code that nothing reaches, so the binary did not
+  change. The body of the nit command lives in `clitest/nitlink.Run`, and `internal/cli/clitest/nit/main.go` only calls
+  it. `nitlink.Hold` stores `Run` in a variable, and each e2e package calls it from an `init` function. The test binary
+  then links exactly the code the built command runs, so no list of dependencies can drift from `main.go`. An edit to
+  that code forces a rerun. The fix was shown by running one push test, editing a string inside `Execute`, and running
+  it again. Before the fix
+  the second run said `(cached)`. After it the second run executed. No test guards this, since one would have to
+  edit source and rerun `go test` from inside a test. The `go list -deps -test` and rerun check pins the fix.
 - The split adds no export to production code. The new command and the helpers use only `Deps` and `Execute`, which
   were already exported. `clitest` exports only what the three test packages call.
 - Three tests that mix the rig with `cli` internals stayed in `internal/cli`. They are the classifier table, the
@@ -193,11 +205,15 @@ section "Test locations after the split".
   exchange. No decision text changed. The package went from 564.9 s to 551.0 s, so M2 and M3 stay as written.
 - 2026-11-16: M2 shared a rig across the rows of five tables, restoring it from a byte copy for each row. The package
   went from 551.0 s to 454.4 s, above the 300 s target. No decision text changed. M3 stays as written and runs.
-
 - 2026-11-16: M3 moved the shell rig tests into `internal/cli/e2e/githook` and `internal/cli/e2e/push`, with their
   helpers in `internal/cli/clitest`. The three packages took 216.4 s, 119.4 s, and 115.3 s, each under the 300 s target.
   No decision text changed. The rig tests run a test command built into the user's cache directory in place of the test
   binary, so no package copies the dispatch.
+- 2026-11-16: A row review found two defects in M3's build. The e2e packages could report `(cached)` after a change to
+  production code, since the go test cache cannot see the subprocess build. Each package now links the command's code
+  through `clitest/nitlink`, where the command's body lives. Two checkouts also shared one binary path. The path now holds a hash of the
+  checkout's root. A hash of the source was the alternative. It would need a source walk and still leave a shared file
+  to replace. No decision text changed.
 
 ## References
 

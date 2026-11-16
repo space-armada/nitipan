@@ -229,6 +229,42 @@ The bug `spec/bugs/20261114-cli-tests-near-go-timeout.md` is closed as fixed, an
 
 Bugs found: none. ADR candidates: none recorded. Unowned test failures: none.
 
+## Row and final review
+
+The run had one row, so the row's range and the run's range are the same: from the base commit through the M3 commit.
+One review served as both the row review and the final review, ADR review included. The range adds and edits no ADR.
+
+Commit: "cli: link the nit command into the e2e test binaries".
+
+Findings and dispositions:
+
+- Go's test cache served stale results for the e2e packages after a production change. Confirmed. The e2e packages did
+  not depend on `internal/cli` at compile time. They run a `nit` built by a subprocess `go build`, which the cache cannot
+  see. Reproduced: `go list -deps -test ./internal/cli/e2e/push` listed no `internal/cli`, and a push test reported
+  `(cached)` after a reachable edit inside `cli.Execute`. A blank import did not fix it, since the linker drops
+  unreachable code and the cache keys on the linked binary. Fixed: the command's body moved into the new
+  `internal/cli/clitest/nitlink` as `Run`. `nit/main.go` is one call to it. Each e2e package calls `nitlink.Hold()` from
+  an `init`, which links `Run` into the test binary. The test binaries link exactly what the command runs, so no list of
+  dependencies can drift. After the fix, the same edit forced a re-run. No regression test was added: proving it means
+  editing source and re-running `go test` from inside a test. The `go list` and edit-and-rerun checks pin the fix.
+- The built command sat at one per-user path shared by every checkout. Two checkouts building at once could run each
+  other's code. The repo has worktrees, so the case is real. The trace confirmed the interleaving. Fixed: the path is
+  keyed by the first 8 bytes of the SHA-256 of the module root's absolute path.
+- A stray blank line split two Decision Log bullets. Fixed.
+- A `clitest.go` doc comment described the old re-exec. Fixed.
+- The ADR check found the range consistent with ADR-09, ADR-05, and ADR-07. Only `_test.go` files and the test command
+  import `clitest`, and only `clitest` names the `NITIPAN_TEST_AS_*` variables. No production code reads them.
+
+ADR candidates from the fix implementer, checked against "What Earns an ADR" and not recorded: linking a
+subprocess-built test binary's code into the test binary, and keying built test helpers per checkout. Both are
+easily reversed test mechanisms local to `internal/cli`, not architecture decisions.
+
+Checks: `make fmt` clean. `make ci` passed with 0 lint issues. Package times in `make ci`: `internal/cli` 219.1 s,
+githook 117.7 s, push 114.9 s. `proposals.py freeze` clean.
+
+Left for the user: `~/Library/Caches/nitipan-clitest/nit-race` is a stale file from the old shared path. The sandbox
+refused to delete it. It is harmless.
+
 ## Status
 
 In progress.
