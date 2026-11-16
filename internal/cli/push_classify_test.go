@@ -214,14 +214,6 @@ func (r *rig) remoteHook(name, body string) {
 
 var remoteFailureTests = []remoteFailureTest{
 	{
-		Name: "an update hook that refuses the fence namespace",
-		Arrange: func(r *rig) {
-			r.remoteHook("update", `case "$1" in refs/nitipan/fence/*) echo "no fence here" >&2; exit 1;; esac`)
-		},
-		Refused:    true,
-		WantOutput: []string{"[remote rejected] (hook declined)", "[remote rejected] (atomic push failure)", "no fence here"},
-	},
-	{
 		Name: "a pre-receive hook that declines every ref",
 		Arrange: func(r *rig) {
 			r.remoteHook("pre-receive", `echo "declined by policy" >&2; exit 1`)
@@ -288,7 +280,7 @@ func TestAFencedPushFailsAsTheRulesSayForEachKindOfRemote(t *testing.T) {
 			r.must(r.user(remoteSetup))
 
 			alpha := r.agent("alpha")
-			r.plantBrokerLease(alpha.claim("src"), 5, "src")
+			r.plantBrokerLease(alpha.claim("src"), 5)
 			alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
 			before := strings.TrimSpace(r.must(r.user(`git --git-dir "$ROOT/origin.git" rev-parse main`)).Stdout)
@@ -352,7 +344,7 @@ func TestAFencedPushToARemoteThatVanishesFailsWithoutFallingBack(t *testing.T) {
 	r.must(r.user(remoteSetup))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
 	r.remoteHook("update", `case "$1" in refs/nitipan/fence/*) cd /; mv `+filepath.Join(r.root, "origin.git")+` `+
@@ -379,7 +371,7 @@ func TestAPushToAnUnreachableRemoteFailsBeforeGitPushRuns(t *testing.T) {
 	r.must(r.user(remoteSetup))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 	r.must(r.user(`cd "$REPO"; git remote set-url origin "$ROOT/nowhere.git"`))
 
@@ -420,7 +412,7 @@ func TestAHigherTokenOnTheRemoteIsRefusedBeforeGitRuns(t *testing.T) {
 			}
 
 			alpha := r.agent("alpha")
-			r.plantBrokerLease(alpha.claim("src"), 5, "src")
+			r.plantBrokerLease(alpha.claim("src"), 5)
 			alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
 			res := alpha.run(`nit push origin main`)

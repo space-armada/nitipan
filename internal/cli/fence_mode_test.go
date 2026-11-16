@@ -68,6 +68,10 @@ type hostRefusalTest struct {
 
 	// WantReason is what the user must read of the host's refusal.
 	WantReason []string
+
+	// WantOutput is what the user must see of git's own output about the refusal, on stdout or stderr. It
+	// proves the strings the classifier reads are the ones git and receive-pack print.
+	WantOutput []string
 }
 
 var hostRefusalTests = []hostRefusalTest{
@@ -97,11 +101,13 @@ var hostRefusalTests = []hostRefusalTest{
 			}
 		},
 		WantReason: []string{"origin refused the fence ref refs/nitipan/fence/", "hook declined"},
+		WantOutput: []string{"[remote rejected] (hook declined)", "[remote rejected] (atomic push failure)", "no fence here"},
 	},
 }
 
 // With the key unset, a host refusal gets one lease-check push and a warning, and records nothing. The
-// next push tries the fence again, and lands it once the host accepts.
+// next push tries the fence again, and lands it once the host accepts. When the node is gone and the host
+// refuses again, the lease check cannot run, and the error leads with the host's refusal.
 func TestAnUnsetFenceModeFallsBackForOnePushAndTriesTheFenceOnTheNext(t *testing.T) {
 	for _, test := range hostRefusalTests {
 		t.Run(test.Name, func(t *testing.T) {
@@ -113,6 +119,7 @@ func TestAnUnsetFenceModeFallsBackForOnePushAndTriesTheFenceOnTheNext(t *testing
 			first := pw.push()
 			wantStatus(t, first, exitcode.OK)
 			wantContains(t, "stderr", first.Stderr, test.WantReason...)
+			wantContains(t, "output", first.Stdout+first.Stderr, test.WantOutput...)
 			wantContains(t, "stderr", first.Stderr, "lease check and not fencing", "nitipan.origin.fence", "to false", "to true")
 
 			if got, want := pw.remoteMain(), gitIn(t, pw.repo1, "rev-parse", "main"); got != want {
@@ -139,6 +146,18 @@ func TestAnUnsetFenceModeFallsBackForOnePushAndTriesTheFenceOnTheNext(t *testing
 			if got := pw.remoteFences(); !strings.Contains(got, "refs/nitipan/fence/"+pw.rootSHA+"/svc") {
 				t.Errorf("the next push did not try the fence again: %q", got)
 			}
+
+			test.Refuse(t, pw)
+			pw.m1.stop()
+			pw.commitIn(pw.repo1, "svc/c.txt")
+
+			unverified := pw.push()
+			wantStatus(t, unverified, exitcode.CouldNotVerify)
+			wantContains(t, "stderr", unverified.Stderr, "lease check and not fencing", "not a lost lease")
+
+			if cause, label := strings.Index(unverified.Stderr, test.WantReason[0]), strings.Index(unverified.Stderr, "could not verify"); cause < 0 || label < cause {
+				t.Errorf("the error must lead with the host's refusal, then say it could not verify:\n%s", unverified.Stderr)
+			}
 		})
 	}
 }
@@ -160,6 +179,7 @@ func TestAFenceModeOfTrueMakesAHostRefusalAnError(t *testing.T) {
 
 			wantStatus(t, res, exitcode.Error)
 			wantContains(t, "stderr", res.Stderr, test.WantReason...)
+			wantContains(t, "output", res.Stdout+res.Stderr, test.WantOutput...)
 			wantContains(t, "stderr", res.Stderr, "nitipan.origin.fence is true")
 			wantAbsent(t, "stderr", res.Stderr, "lease check and not fencing")
 
@@ -203,6 +223,10 @@ func TestAFenceModeOfFalseInTheGlobalConfigSkipsTheFenceAndNamesTheKeyOnlyWhenIt
 	unverified := pw.push()
 	wantStatus(t, unverified, exitcode.CouldNotVerify)
 	wantContains(t, "stderr", unverified.Stderr, "nitipan.origin.fence is false", "lease check and not fencing", "not a lost lease")
+
+	if cause, label := strings.Index(unverified.Stderr, "nitipan.origin.fence is false"), strings.Index(unverified.Stderr, "could not verify"); cause < 0 || label < cause {
+		t.Errorf("the error must lead with why the push has no fence, then say it could not verify:\n%s", unverified.Stderr)
+	}
 }
 
 type legacyTest struct {
@@ -576,7 +600,7 @@ func TestThePrePushHookReadsTheFenceModeAndAcceptsOnlyTheSanctionedFallback(t *t
 	r.must(r.user(`cd "$REPO"; git remote add team/origin "$ROOT/origin.git"`))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
 	for _, test := range hookModeTests {

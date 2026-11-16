@@ -67,7 +67,7 @@ None.
 
 ### M1: Audit the internal/cli tests
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Find which tests prove a contract that another test already owns.
 
@@ -76,6 +76,26 @@ Find which tests prove a contract that another test already owns.
 - Every retired test names the test that owns its contract, and that owner still passes
 - No contract loses its only proving test
 - The wall time after the retirements is recorded in the As built block
+
+**As built:**
+
+The baseline of `go test -race -count=1 ./internal/cli` was 564.9 s on 2026-11-15, with every test passing. The package
+time is the sum of its tests, since none run in parallel. The package took 551.0 s after the retirements and the review
+edits, 13.9 s lower. An earlier run of the retirements alone took 545.8 s. The two differ by about 5 s of run-to-run
+noise, plus a stopped-node step of about 1 s.
+Both figures, the per-test durations, and the audit are in `spec/reports/20261115-nit-010-cli-test-audit.md`.
+
+- The audit listed every e2e test with its contract and owner, including the 56 broker and node tests, and found no
+  duplicate among them. It retired three rig tests and kept the rest. Each retired test's owner is named in the report.
+  Their distinct assertions moved into the owners first, and the owners still pass. The three are the non-atomic host
+  test in `push_e2e_test.go`, the update-hook row of the remote-failure table in `push_classify_test.go`, and the
+  user-mirror test in `push_e2e_test.go`, which became a row of the mirror table.
+- Most tests that look alike prove different contracts. The leads for host refusal, legacy keys, no-lease agents, branch
+  deletion, and commit refusal were each checked against the code and kept, with the reason in the report.
+- The four shell-rig files hold 394 s of the 565 s. A paired rig costs about 3.8 s at most. The audit marks the
+  channel and pass tables of `githook_e2e_test.go` as the main lead for M2. The stray fence ref pair in `push_e2e_test.go`
+  is a smaller one.
+- The retirements cut about 20 s of test time. The package is still about 250 s above the target, so M2 and M3 remain.
 
 ### M2: Share rigs where the benefit is clear
 
@@ -107,7 +127,11 @@ ends at or under 300 s, this milestone is dropped, with the user's approval and 
   tedious for this package.
 - 2026-11-15: The target is 300 s per test package, half of go's default limit. Milestones written as audit, rig
   sharing, and a split that runs only if the first two miss the target.
+- 2026-11-15: The M1 audit retired three tests and moved their distinct assertions into the tests that own the same
+  contracts. It kept every other e2e test, because the lookalikes proved different channels, processes, or sides of one
+  exchange. No decision text changed. The package went from 564.9 s to 551.0 s, so M2 and M3 stay as written.
 
 ## References
 
 - `spec/bugs/20261114-cli-tests-near-go-timeout.md`
+- `spec/reports/20261115-nit-010-cli-test-audit.md`

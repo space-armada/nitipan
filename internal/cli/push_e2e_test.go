@@ -32,9 +32,9 @@ func (r *rig) rootSHA() string {
 	return strings.TrimSpace(r.must(r.user(`cd "$REPO"; git rev-list --max-parents=0 HEAD`)).Stdout)
 }
 
-// plantBrokerLease writes the sidecar of a broker lease that the agent holds over a repo path, with the
-// token the broker would have issued. The agent must have claimed a machine lease already.
-func (r *rig) plantBrokerLease(machineLease string, token uint64, path string) {
+// plantBrokerLease writes the sidecar of a broker lease that the agent holds over src, with the token the
+// broker would have issued. The agent must have claimed a machine lease already.
+func (r *rig) plantBrokerLease(machineLease string, token uint64) {
 	r.t.Helper()
 
 	data, err := os.ReadFile(filepath.Join(r.state, state.LeasesDir, machineLease+".json"))
@@ -61,7 +61,7 @@ func (r *rig) plantBrokerLease(machineLease string, token uint64, path string) {
 
 	sc := handoff.Sidecar{
 		ID: state.NewID(), Reach: "user", Anchor: handoff.Anchor{ID: machineLease},
-		Entries: []repoid.Name{repoid.New([]string{r.rootSHA()}, path, false, false)},
+		Entries: []repoid.Name{repoid.New([]string{r.rootSHA()}, "src", false, false)},
 		Holder:  rec.Envelope, CreatedAt: time.Now(), Token: token,
 	}
 
@@ -86,7 +86,7 @@ func TestThePrePushHookRefusesAPlainPushThatLacksTheFenceAndNitipanPushCarriesIt
 
 	alpha := r.agent("alpha")
 	lease := alpha.claim("src")
-	r.plantBrokerLease(lease, 5, "src")
+	r.plantBrokerLease(lease, 5)
 
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
@@ -130,43 +130,12 @@ func (a *agentShell) must(t *testing.T, body string) {
 	a.r.must(a.run(body))
 }
 
-func TestTheUserPushesThroughTheHookWithNoFenceAndMirrorIsRefusedWithTheFetchHint(t *testing.T) {
-	r := newRig(t)
-	r.must(r.user(remoteSetup))
-
-	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
-	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
-	alpha.must(t, `nit push origin main`)
-
-	r.must(r.user(`cd "$REPO"; git checkout -q -b userwork; echo u >> README; git commit -qam u; git push -q origin userwork`))
-
-	r.must(r.user(`cd "$REPO"; git update-ref -d ` + r.fenceName("src")))
-
-	mirror := r.user(`cd "$REPO"; git push --mirror origin`)
-	if mirror.Status == 0 {
-		t.Fatal("a mirror push from a clone that lacks the fence refs must be refused")
-	}
-
-	for _, want := range []string{"fence refs differ from the remote's", "git fetch origin '+refs/nitipan/fence/*:refs/nitipan/fence/*'"} {
-		if !strings.Contains(mirror.Stderr, want) {
-			t.Errorf("the refusal lacks %q:\n%s", want, mirror.Stderr)
-		}
-	}
-
-	if got := r.fenceRefs(); !strings.Contains(got, r.fenceName("src")) {
-		t.Fatalf("the refused mirror deleted the fence: %q", got)
-	}
-
-	r.must(r.user(`cd "$REPO"; git fetch -q origin '+refs/nitipan/fence/*:refs/nitipan/fence/*'; git push -q --mirror origin`))
-}
-
 func TestOnlyTheUsersOwnTerminalCanDeleteAFenceRef(t *testing.T) {
 	r := newRig(t)
 	r.must(r.user(remoteSetup))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 	alpha.must(t, `nit push origin main`)
 
@@ -253,7 +222,7 @@ func TestALostCompareAndSwapIsRetried(t *testing.T) {
 	r.must(r.user(remoteSetup))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 	alpha.must(t, `nit push origin main`)
 
@@ -287,44 +256,6 @@ git update-ref "$ref" "$new"
 	if count != "3" {
 		t.Errorf("the fence has %s commits, want 3: first push, the racer, and the retry", count)
 	}
-}
-
-func TestAHostWithoutAtomicPushGetsALabeledLeaseCheckNotFencing(t *testing.T) {
-	r := newRig(t)
-	r.must(r.user(remoteSetup))
-	r.must(r.user(`git --git-dir "$ROOT/origin.git" config receive.advertiseAtomic false`))
-
-	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim(""), 5, "")
-	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
-
-	res := alpha.run(`nit push origin main`)
-	if res.Status != exitcode.CouldNotVerify {
-		t.Fatalf("status %d, want %d (no node can renew the lease)\n%s", res.Status, exitcode.CouldNotVerify, res.Stderr)
-	}
-
-	for _, want := range []string{"origin does not support atomic push", "lease check and not fencing", "not a lost lease"} {
-		if !strings.Contains(res.Stderr, want) {
-			t.Errorf("stderr lacks %q:\n%s", want, res.Stderr)
-		}
-	}
-
-	if reason, label := strings.Index(res.Stderr, "origin does not support atomic push"), strings.Index(res.Stderr, "could not verify"); reason < 0 || label < reason {
-		t.Errorf("the error must lead with the host's reason:\n%s", res.Stderr)
-	}
-
-	if got := r.fenceRefs(); got != "" {
-		t.Errorf("a fence landed on a host without atomic push: %q", got)
-	}
-
-	r.must(r.user(`cd "$REPO"; git config nitipan.origin.fence false`))
-
-	plain := alpha.run(`git push origin main`)
-	if plain.Status == 0 || !strings.Contains(plain.Stderr, "lease check") || !strings.Contains(plain.Stderr, "nitipan.origin.fence is false") {
-		t.Errorf("a plain push to a remote with fence=false: status %d\n%s", plain.Status, plain.Stderr)
-	}
-
-	r.must(r.user(`cd "$REPO"; git push -q origin main`))
 }
 
 func TestAnAgentWithNoLeaseIsNotAskedForAFenceWhereNoFenceExists(t *testing.T) {
@@ -368,7 +299,7 @@ func TestOneRemoteHoldsFencesOfThreeVersions(t *testing.T) {
 	rootTree := strings.TrimSpace(r.must(r.user(`git --git-dir "$ROOT/origin.git" rev-parse ` + r.fenceName("%00") + `^{tree}`)).Stdout)
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 6, "src")
+	r.plantBrokerLease(alpha.claim("src"), 6)
 
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 	alpha.must(t, `nit push origin main`)
@@ -401,7 +332,7 @@ func TestAFenceRefNameThatDoesNotDecodeRefusesEveryPushToThatRemote(t *testing.T
 	r.must(r.user(`cd "$ROOT/origin.git"; git update-ref refs/nitipan/fence/` + r.rootSHA() + `/Not-Canonical main`))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 
 	res := alpha.run(`nit push origin main`)
@@ -426,10 +357,11 @@ func TestACheckoutWithOnlyTheFirstHookIsToldToInstallAgain(t *testing.T) {
 }
 
 // git accepts an abbreviated long option, and an alias can hide the flag. The hook does not look for
-// the flag. It refuses any push while the clone's fence refs differ from the remote's, and its own fetch
-// lets the next push through.
-func TestAbbreviatedAndAliasedMirrorPushesAreRefusedUntilTheFenceRefsAreHere(t *testing.T) {
+// the flag. It refuses any push while the clone's fence refs differ from the remote's, and says how to
+// fetch them by hand. Its own fetch lets the next push through.
+func TestAMirrorPushInAnySpellingIsRefusedUntilTheFenceRefsAreHere(t *testing.T) {
 	pushes := []string{
+		`git push --mirror origin`,
 		`git push --mir origin`,
 		`git -c alias.p='push --mirror' p origin`,
 		`git -c remote.origin.mirror=true push origin`,
@@ -441,16 +373,19 @@ func TestAbbreviatedAndAliasedMirrorPushesAreRefusedUntilTheFenceRefsAreHere(t *
 			r.must(r.user(remoteSetup))
 
 			alpha := r.agent("alpha")
-			r.plantBrokerLease(alpha.claim("src"), 5, "src")
+			r.plantBrokerLease(alpha.claim("src"), 5)
 			alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
 			alpha.must(t, `nit push origin main`)
 
 			r.must(r.user(`cd "$REPO"; git update-ref -d ` + r.fenceName("src")))
 
 			refused := r.user(`cd "$REPO"; ` + push)
-			if refused.Status == 0 || !strings.Contains(refused.Stderr, "fetched them just now, so push again") {
-				t.Fatalf("status %d\n%s", refused.Status, refused.Stderr)
+			if refused.Status == 0 {
+				t.Fatalf("a push from a clone that lacks the fence refs must be refused\n%s%s", refused.Stdout, refused.Stderr)
 			}
+
+			wantContains(t, "stderr", refused.Stderr, "fence refs differ from the remote's", "fetched them just now, so push again",
+				"git fetch origin '+refs/nitipan/fence/*:refs/nitipan/fence/*'")
 
 			if got := r.fenceRefs(); !strings.Contains(got, r.fenceName("src")) {
 				t.Fatalf("the refused push deleted the fence: %q", got)
@@ -472,7 +407,7 @@ func TestAnAgentCannotPushAFenceRefItsLeasesDoNotCallFor(t *testing.T) {
 	r.must(r.user(remoteSetup))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 
 	extra := `git push origin HEAD:refs/nitipan/fence/` + r.rootSHA() + `/%00`
 
@@ -496,7 +431,7 @@ func TestAHookRefusalOfALoneFenceRefNamesABehindBranchOnlyWhenTheLeasesCallForIt
 	r.must(r.user(remoteSetup))
 
 	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
+	r.plantBrokerLease(alpha.claim("src"), 5)
 
 	called := alpha.run(`git push origin HEAD:` + r.fenceName("src"))
 	if called.Status == 0 || !strings.Contains(called.Stderr, "a branch in this push may have been rejected as behind") {
