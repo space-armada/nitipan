@@ -14,8 +14,8 @@
 
 ## Summary
 
-Ship a container image and a Kustomize base that run the nitipan broker on Kubernetes. The broker needs one code change:
-a store volume check that works on Linux.
+Ship a container image and a Kustomize base that run the nitipan broker on Kubernetes. The broker needs three small
+changes: a store volume check that works on Linux, a config file that root may own, and a `--listen` flag.
 
 ## Motivation
 
@@ -55,16 +55,26 @@ overlay filesystem and tmpfs are refused too, since both lose the store with the
 The store is one JSON file under an exclusive lock, so only one broker can run. A StatefulSet with one replica stops the
 old pod before it starts the new one. Live leases already survive a broker restart.
 
+The base sets `fsGroupChangePolicy: OnRootMismatch`. Without it, Kubernetes can loosen the store directory's mode on a
+remount, and the broker refuses a directory open to its group.
+
 **Decided by:** new-proposal, 2026-12-20
 
-### An init container prepares the config
+### The broker accepts a root-owned config file
 
-The broker refuses a config file that another user owns, and a mounted Secret belongs to root. It also refuses to listen
-on `0.0.0.0` without TLS. The init container solves both with no broker change. It copies the config from the Secret to
-a directory the broker's user owns, and fills in the pod's IP as the listen address. It also sets the store directory
-back to mode 0700, since Kubernetes can loosen it when it mounts the volume.
+The broker refuses a config file that another user owns, and a mounted Secret belongs to root. The broker now accepts
+root as an owner too. Root can already read and change anything the broker can, so this gives nothing away. The rule
+against group or other write access stays.
 
-The config sets `store` explicitly, because the default path is a macOS one.
+The base mounts the config as a single file, so its directory comes from the image and belongs to the broker's user. The
+config sets `store` explicitly, because the default path is a macOS one.
+
+**Decided by:** new-proposal, 2026-12-20
+
+### A --listen flag sets the address
+
+`nitipan broker --listen <host:port>` overrides `listen` in the config file. The manifest passes the pod's IP, which is
+not known until the pod starts. The listen rules apply to the flag as they do to the file.
 
 **Decided by:** new-proposal, 2026-12-20
 
@@ -113,13 +123,15 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 
 ## Milestones
 
-### M1: Linux volume check
+### M1: Broker changes
 
 **Status:** NOT STARTED
 
 - The broker opens a store on ext4, XFS, or Btrfs on Linux
 - The broker refuses a store on NFS, CephFS, overlay, tmpfs, or an unknown type, and the error names the type
 - The macOS check behaves as before
+- The broker loads a config file that root owns, and still refuses one that a third user owns
+- `--listen` overrides the config file, and a public or wildcard address without TLS is still refused
 
 ### M2: Container image
 
@@ -142,8 +154,10 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 
 - 2026-12-20: Drafted. The user chose the broker as the only scope, TLS at a separate component, and a Dockerfile with a
   Kustomize base.
-- 2026-12-20: (new-proposal) The remaining settled decisions were chosen while drafting, without asking. Each takes the
+- 2026-12-20: (new-proposal) The remaining settled decisions were chosen while drafting, without asking. Each took the
   option that changes the broker least.
+- 2026-12-20: (new-proposal) Dropped an init container that copied the config, changed its owner, and filled in the pod's
+  IP. The user questioned its complexity. Two small broker changes replace it.
 
 ## References
 
