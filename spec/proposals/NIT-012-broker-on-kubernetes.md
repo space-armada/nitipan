@@ -10,13 +10,14 @@
 
 ## Impacts
 
-- NIT-004 — "The broker listens on any address" replaces its refusal of a public or wildcard address without TLS
+- NIT-004 — "An --insecure flag allows any listen address" adds an exception to its refusal of a public or wildcard
+  address without TLS
 
 ## Summary
 
 Ship a container image and a Kustomize base that run the nitipan broker on Kubernetes. The broker needs three small
-changes: a store volume check that works on Linux, a config file that root may own, and a warning in
-place of the refusal to listen on `0.0.0.0` without TLS.
+changes: a store volume check that works on Linux, a config file that root may own, and an
+`--insecure` flag that lets it listen on `0.0.0.0` without TLS.
 
 ## Motivation
 
@@ -72,15 +73,16 @@ config sets `store` explicitly, because the default path is a macOS one.
 
 **Decided by:** new-proposal, 2026-12-20
 
-### The broker listens on any address
+### An --insecure flag allows any listen address
 
-The config sets `"listen": "0.0.0.0:8443"`. Today the broker refuses a public or wildcard address when it has no
-certificate. It cannot tell that an ingress terminates TLS in front of it. It now logs a warning and starts.
+The broker refuses a public or wildcard address when it has no certificate. It cannot tell that an ingress terminates
+TLS in front of it. `nitipan broker --insecure` skips that refusal and logs a warning at start. Without the flag, the
+refusal stays, and its error names the flag.
 
-This applies on macOS too. A broker on `0.0.0.0` with no TLS in front of it sends node credentials in the clear, and
-only the log says so. Cross-user features still refuse that listener.
+The base passes `--insecure` and sets `"listen": "0.0.0.0:8443"`. The flag changes only the listen rule. Cross-user
+features still refuse that listener.
 
-**Decided by:** new-proposal, 2026-12-20
+**Decided by:** user, 2026-12-20
 
 ### Probes use the TCP port
 
@@ -121,8 +123,9 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - **A public ingress exposes open registration** — likelihood: low, impact: medium. An unapproved host can grow the store
   without bound. See `spec/bugs/20261220-registration-grows-store-without-bound.md`.
   Mitigation: the docs say to keep the ingress on a private network until NIT-011 fixes it.
-- **A broker outside Kubernetes serves plain HTTP on a public address by mistake** — likelihood: low, impact: medium.
-  Mitigation: the broker logs a warning at start, and the docs keep TLS or a private address as the advice.
+- **Someone passes `--insecure` with no TLS in front** — likelihood: low, impact: medium. Node credentials then cross
+  the network in the clear.
+  Mitigation: the flag is off by default, its name says what it does, and the broker logs a warning at start.
 
 ## Milestones
 
@@ -134,7 +137,8 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - The broker refuses a store on NFS, CephFS, overlay, tmpfs, or an unknown type, and the error names the type
 - The macOS check behaves as before
 - The broker loads a config file that root owns, and still refuses one that a third user owns
-- The broker starts on `0.0.0.0` without TLS and logs a warning
+- With `--insecure`, the broker starts on `0.0.0.0` without TLS and logs a warning
+- Without it, the broker still refuses that address, and the error names the flag
 - Cross-user features still refuse to turn on there
 
 ### M2: Container image
@@ -164,6 +168,7 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
   IP. The user questioned its complexity. Two small broker changes replace it.
 - 2026-12-20: (new-proposal) Dropped the `--listen` flag that carried the pod's IP. The user rejected it. The broker warns
   about a public or wildcard address without TLS instead of refusing it.
+- 2026-12-20: The user chose an `--insecure` flag over a warning for everyone. The refusal stays the default.
 
 ## References
 
