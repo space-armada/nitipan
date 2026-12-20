@@ -1,0 +1,36 @@
+# The broker stores text from a node with no size limit
+
+**Status:** open
+
+## Observed
+
+Any node the broker serves can grow the store by megabytes with one request. With cross-user features off, that includes a
+node nobody approved. The only limit is the 8 MiB request body.
+
+## Cause
+
+- `foundMirror` in `internal/broker/discovery.go:143` copies the holder, description, names, and paths of a mirrored
+  lease from a node's snapshot. `overlapsFor` puts them in a claim's result, and the broker keeps that result for 7 days
+- A claim's own description and names are stored in the lease and again in the result
+- A break's or release's holder text is stored as `ended_by` on the lease, in `internal/broker/grants.go:1000`
+- A renewal's `liveness` is stored as sent, in `internal/broker/grants.go:753`. It is not checked against the known values
+
+## Repro
+
+A critique pass on NIT-011 drove the broker's handler from a temporary test:
+
+1. One node sends a snapshot with a mirrored lease that overlaps a repo and has a 1 MiB handle.
+2. An approved node claims that repo and releases it, three times.
+
+Expected: the store grows by a few hundred bytes each time. Actual: it grew from 1,449 bytes to 3,149,034, then 6,296,579,
+then 9,444,124.
+
+Three breaks with 4 MiB of text each grew another store to 12.6 MB.
+
+## Fix
+
+Refuse a `liveness` that is not a known value. Limit the length of every text field a node sends that the broker can store.
+
+NIT-011 covers claims, breaks, and releases. A limit on mirrored text waits on a pending override there. The design call is
+whether to refuse an oversize mirrored lease or treat it as unknown. Refusing the whole snapshot would end the node's
+session.

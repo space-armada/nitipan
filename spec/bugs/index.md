@@ -19,3 +19,4 @@ Each bug is a file named `YYYYMMDD-short-name.md`, where the date is when the bu
 | [20261220-registration-grows-store-without-bound](20261220-registration-grows-store-without-bound.md) | An unapproved host can grow the broker's store without bound by registering new keys or machine IDs | open |
 | [20261220-rebind-bounces-old-users-sent-mail](20261220-rebind-bounces-old-users-sent-mail.md) | A label bound to a new user can receive bounces, with text, of mail the old user sent | open |
 | [20261220-cross-user-listener-unchecked-at-start](20261220-cross-user-listener-unchecked-at-start.md) | Cross-user features stay on when the broker restarts on a plain-HTTP private listener | open |
+| [20261220-node-text-stored-without-size-limit](20261220-node-text-stored-without-size-limit.md) | The broker stores text from a node, such as a mirrored lease's description, with no size limit | open |
