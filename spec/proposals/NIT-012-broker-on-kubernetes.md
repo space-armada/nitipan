@@ -10,12 +10,13 @@
 
 ## Impacts
 
-- None.
+- NIT-004 — "The broker listens on any address" replaces its refusal of a public or wildcard address without TLS
 
 ## Summary
 
 Ship a container image and a Kustomize base that run the nitipan broker on Kubernetes. The broker needs three small
-changes: a store volume check that works on Linux, a config file that root may own, and a `--listen` flag.
+changes: a store volume check that works on Linux, a config file that root may own, and a warning in
+place of the refusal to listen on `0.0.0.0` without TLS.
 
 ## Motivation
 
@@ -37,8 +38,8 @@ storage class, and ingress.
 
 ### TLS ends at a separate component
 
-An ingress controller, or something like it, terminates TLS. The broker serves plain HTTP on the pod's private address.
-The broker already supports this for leases and for one user's own mail.
+An ingress controller, or something like it, terminates TLS. The broker serves plain HTTP
+behind it. The broker already supports this for leases and for one user's own mail.
 
 **Decided by:** user, 2026-12-20
 
@@ -71,10 +72,13 @@ config sets `store` explicitly, because the default path is a macOS one.
 
 **Decided by:** new-proposal, 2026-12-20
 
-### A --listen flag sets the address
+### The broker listens on any address
 
-`nitipan broker --listen <host:port>` overrides `listen` in the config file. The manifest passes the pod's IP, which is
-not known until the pod starts. The listen rules apply to the flag as they do to the file.
+The config sets `"listen": "0.0.0.0:8443"`. Today the broker refuses a public or wildcard address when it has no
+certificate. It cannot tell that an ingress terminates TLS in front of it. It now logs a warning and starts.
+
+This applies on macOS too. A broker on `0.0.0.0` with no TLS in front of it sends node credentials in the clear, and
+only the log says so. Cross-user features still refuse that listener.
 
 **Decided by:** new-proposal, 2026-12-20
 
@@ -117,9 +121,8 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - **A public ingress exposes open registration** — likelihood: low, impact: medium. An unapproved host can grow the store
   without bound. See `spec/bugs/20261220-registration-grows-store-without-bound.md`.
   Mitigation: the docs say to keep the ingress on a private network until NIT-011 fixes it.
-- **The pod's address is not in a private range** — likelihood: low, impact: medium. Some clusters use `100.64.0.0/10`,
-  which the broker treats as public.
-  Mitigation: the broker refuses to start and names the address. Giving it a certificate lifts the limit.
+- **A broker outside Kubernetes serves plain HTTP on a public address by mistake** — likelihood: low, impact: medium.
+  Mitigation: the broker logs a warning at start, and the docs keep TLS or a private address as the advice.
 
 ## Milestones
 
@@ -131,7 +134,8 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - The broker refuses a store on NFS, CephFS, overlay, tmpfs, or an unknown type, and the error names the type
 - The macOS check behaves as before
 - The broker loads a config file that root owns, and still refuses one that a third user owns
-- `--listen` overrides the config file, and a public or wildcard address without TLS is still refused
+- The broker starts on `0.0.0.0` without TLS and logs a warning
+- Cross-user features still refuse to turn on there
 
 ### M2: Container image
 
@@ -158,6 +162,8 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
   option that changes the broker least.
 - 2026-12-20: (new-proposal) Dropped an init container that copied the config, changed its owner, and filled in the pod's
   IP. The user questioned its complexity. Two small broker changes replace it.
+- 2026-12-20: (new-proposal) Dropped the `--listen` flag that carried the pod's IP. The user rejected it. The broker warns
+  about a public or wildcard address without TLS instead of refusing it.
 
 ## References
 
