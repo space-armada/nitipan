@@ -131,6 +131,10 @@ register many keys and repeat them all, or present one registered key with new m
 registered keys was rejected too, since a host that registers a few keys first could use it up.
 
 **Decided by:** user, 2026-12-20
+**Pending override:** exempt an approved or admitted key for one label only. That is the label it was approved or admitted
+under, or the first label that presents it when none was named. The same key under another machine ID then counts as
+unapproved. As written, whoever reads an admitted key can register it under any number of machine IDs, past the cap and
+every limit. Recommended by new-proposal.
 
 ### What an unapproved node can store
 
@@ -143,6 +147,14 @@ Limiting size and count alone was rejected, since a node could still force frequ
 node.
 
 **Decided by:** user, 2026-12-20
+**Pending override:** make two changes. Recommended by new-proposal.
+
+- Limit the size of all text from a node that the broker can store, not only a claim's own fields. The main case is a
+  mirrored lease in a snapshot. Its text is copied into the stored result of any claim it overlaps, an approved node's
+  claim included
+- Remove a label's stored results when the label expires or is evicted. As written, a host can rotate machine IDs and
+  leave a full count of results behind each one for 7 days. The cost is that a very late retry from an evicted label runs
+  again, where it would have replayed its result
 
 ### Deleting a forgotten label
 
@@ -203,6 +215,8 @@ Constraints:
   reaches 30 seconds
 - The lease and result counts must cover a busy machine that nobody approved, since such a machine works normally while
   cross-user features are off
+- The rate for an unapproved node's other calls must count by source address and globally. A rate for each label would give
+  a host one allowance for every label it holds
 - Claim sizes must fit what nitipan already writes, such as a claim on a repo with many root commits
 
 ### What are the new broker-host commands?
@@ -278,6 +292,13 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - **A flood delays an unapproved machine's reconnect** — likelihood: low, impact: medium.
   An unapproved machine shares its limits with new keys. During a flood it may reconnect late and lose its lease. Accepted
   by the user: approving or admitting the machine exempts it.
+- **Mirrored text and rotated labels still grow the store** — likelihood: low, impact: high.
+  In a probe, one snapshot with 1 MiB of text made each later claim that overlapped it add about 3 MB. Results also outlive
+  a label that a host rotates away. Not mitigated until the user answers the pending override on "What an unapproved node
+  can store".
+- **An admitted key opens the cap to many machine IDs** — likelihood: low, impact: medium.
+  It takes someone who can read that key, such as a session on the admitted machine. Not mitigated until the user answers
+  the pending override on "Registration rate limit".
 - **A limit refuses honest work** — likelihood: low, impact: medium.
   A claim size or lease count set too low refuses a real claim. Mitigation: the refusal names the limit, and approving the
   machine lifts the count and the rate.
@@ -312,8 +333,8 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - The refusal at the cap says how to approve or admit the node
 - The comment on the pending-key cap says what that cap bounds
 - An admitted node that loses its stream before it is paired registers again past the cap, with no second admission
-- A store that holds more unapproved labels than the cap at upgrade comes down to the cap, and no connected node loses its
-  label
+- A store that holds more unapproved labels than the cap at upgrade loses only labels that nothing protects. The count may
+  stay above the cap until enough labels go idle
 - An older broker starts on a store with approvals and admissions in advance, and treats those machines as unapproved
 - `docs/operations/broker.md` records the exception to the store version rule
 
@@ -325,7 +346,7 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - Repeating a registered, unapproved key is held to the same limits as a new key. So is rotating many registered keys, and
   presenting one registered key with new machine IDs
 - A registration that changes nothing stored causes no store write
-- An approved key and an admitted key register while every limit is used up
+- An approved key, a key approved in advance, and an admitted key register while every limit is used up
 - The global ceiling holds against many source addresses
 - The table of sources is bounded, and IPv6 addresses count by prefix
 
@@ -337,7 +358,13 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - An unapproved node that keeps claiming stops at its lease and result counts, and the store stays under a stated size
 - A result counts against its machine after its label was evicted and registered again
 - An unapproved node that repeats claims, pairing, or mail reports is held to its rate
-- A renewal within its term is never refused by a limit, so a live lease is not lost to one
+- A renewal within its term is never refused by a limit, so a live lease is not lost to one. A renew call that also revives
+  a lapsed lease over the limit still renews the live ones
+- A renewal whose liveness is not a known value is refused
+- The name a break or release records on an ended lease has a size limit
+- A release works at the result count and at the rate limit
+- A snapshot or heartbeat is never refused by a count or a rate
+- Taken and ended leases count toward the lease count until their node acks them
 - An approved node is held to no count or rate
 
 ### M4: Delete a forgotten label
@@ -377,6 +404,9 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - 2026-12-20 (addition): The user added bounds on what an unapproved node can store after it registers, in size, count,
   and rate. This widens the proposal beyond registration. It settles the open question about other unapproved writes.
 - 2026-12-20: The user chose to keep the store at version 2.0, as an exception to the store's version rule.
+- 2026-12-20 (new-proposal, override pending): A third critique pass found two ways past the settled limits. Mirrored text
+  and results left by rotated labels still grow the store. An admitted key is exempt under any machine ID. Each
+  recommendation is recorded under the user's decision, which stays as written. Other findings became milestone checks.
 
 ## References
 
