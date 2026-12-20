@@ -17,3 +17,4 @@ Each bug is a file named `YYYYMMDD-short-name.md`, where the date is when the bu
 | [20261115-fail-closed-push-blames-git](20261115-fail-closed-push-blames-git.md) | A fail-closed `nitipan push` says git refused, but git never ran | open |
 | [20261115-late-refusal-anchor-flakes-under-load](20261115-late-refusal-anchor-flakes-under-load.md) | The late-refusal anchor test can fail under load, because its claim gives up on a 300 ms real-time wait | open |
 | [20261220-registration-grows-store-without-bound](20261220-registration-grows-store-without-bound.md) | An unapproved host can grow the broker's store without bound by registering new keys or machine IDs | open |
+| [20261220-rebind-bounces-old-users-sent-mail](20261220-rebind-bounces-old-users-sent-mail.md) | A label bound to a new user can receive bounces, with text, of mail the old user sent | open |
