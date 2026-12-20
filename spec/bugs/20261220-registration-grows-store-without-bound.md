@@ -47,7 +47,7 @@ Expected: the store stops growing at some bound. Actual, from a temporary test o
 
 ## Fix
 
-NIT-011 drafts the fix.
+NIT-011 drafts the fix. It keeps every `KeySchemes` mark, so it slows that growth and does not stop it.
 
 Dropping the `KeySchemes` entry of an evicted pending key needs care. The mark records that a key once crossed plain
 HTTP. A key that comes back after eviction would lose that mark.
