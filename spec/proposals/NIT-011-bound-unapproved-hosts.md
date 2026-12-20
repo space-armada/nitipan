@@ -25,7 +25,8 @@
 
 Any host that reaches the broker can register, and each new key or machine ID adds permanent records. This proposal
 bounds that. Unapproved labels are capped and expire, and the fields a node reports have size limits. Registrations from
-unapproved keys are rate-limited. The broker owner can delete a forgotten label. Marks on keys are still kept forever, so
+unapproved keys are rate-limited. What an unapproved node can store after it registers is bounded too. The broker owner can
+delete a forgotten label. Marks on keys are still kept forever, so
 the rate limit slows their growth and does not stop it.
 
 ## Motivation
@@ -33,6 +34,10 @@ the rate limit slows their growth and does not stop it.
 `POST /v1/register` accepts any non-empty bearer key and machine ID. It needs no approval, whether cross-user features
 are on or off. Each new machine ID adds a node record, a label row, and a pin record. Each new key adds a mark that
 says which scheme it arrived over. Only 8 pending keys are kept for each label, but nothing bounds the rest.
+
+A registered node can add more while cross-user features are off, since an unapproved label then acts for the broker
+owner. It can claim leases, and each claim may carry up to 8 MiB. The broker stores the text in the lease and again in
+the request's result, which it keeps for 7 days.
 
 A temporary test registered 200 keys under one machine ID, then 200 new machine IDs. The store grew to 101,725 bytes
 with 201 labels.
@@ -114,15 +119,28 @@ report. A node upgraded from an older version also cannot know its key's history
 
 ### Registration rate limit
 
-- A key the broker has not registered is limited for each source address, and all such keys together share a global
-  ceiling
-- A registered key that is not approved has a limit of its own, for that key
-- An approved key, and a key approved in advance, is exempt
+Every registration from an unapproved key counts against the same two limits: one for its source address, and a global
+ceiling. It does not matter whether the broker has seen the key before.
+
+- An approved key, a key approved in advance, and an admitted key are exempt
 - A registration that changes nothing stored causes no store write
 
 A global limit alone was rejected, since one noisy host could use up the whole allowance. No limit was rejected, since
-a host could keep forcing evictions and store writes. Exempting every registered key was rejected. A host could register
-one key, then repeat that registration to force a store write each time.
+a host could keep forcing evictions and store writes. A separate limit for each registered key was rejected. A host could
+register many keys and repeat them all, or present one registered key with new machine IDs. A second ceiling for
+registered keys was rejected too, since a host that registers a few keys first could use it up.
+
+**Decided by:** user, 2026-12-20
+
+### What an unapproved node can store
+
+- The broker limits the field sizes of a lease claim, for every node
+- An unapproved label may hold a limited number of leases and stored request results. A result counts against its label
+  until it expires
+- Every call from an unapproved node that writes the store is rate-limited. That covers claims, pairing, and mail reports
+
+Limiting size and count alone was rejected, since a node could still force frequent store writes and slow every other
+node.
 
 **Decided by:** user, 2026-12-20
 
@@ -150,18 +168,29 @@ The delete drops the label's last bound user, so a reissued machine could receiv
 The broker and each node are separate deploy units. This proposal changes no message between them.
 
 - **Older node, newer broker:** a refused registration is an ordinary error. The node warns and retries with backoff, as
-  it does today
+  it does today. A refused claim is an ordinary refusal, which the node passes to the CLI
 - **Newer node, older broker:** nothing changes
-- **Broker rolled back to an older version:** admissions and advance approvals with no label are new optional fields in
-  the store. The older broker drops them on its next write, and the owner repeats them after the next upgrade
 
 **Decided by:** new-proposal, 2026-12-20
+
+### The store stays at version 2.0
+
+Approvals and admissions in advance are new optional fields in the store. The store version does not go up. A broker rolled
+back to an older version starts, and drops those fields on its next write. The owner repeats them later.
+
+This is an exception to the store's rule that a new field raises the minor version, as NIT-006's notice record was.
+Losing these fields is safe, since a machine only becomes unapproved or unadmitted again. Raising the version was
+rejected. The older broker would refuse the store, and a rollback would lose every lease and approval made since the
+upgrade.
+
+**Decided by:** user, 2026-12-20
 
 ## Design Decisions (Open)
 
 ### What are the limits, and who sets them?
 
-The design needs a label cap, an expiry period, field sizes, and three rates: per source, global, and per registered key.
+The design needs a label cap, an expiry period, field sizes, lease and result counts, and rates for registrations and for
+an unapproved node's other calls.
 
 1. Constants in the broker, chosen with room for a large team
 2. Fields in the broker config, with defaults
@@ -170,7 +199,11 @@ Constraints:
 
 - The expiry period must be longer than a laptop's usual time offline. An expired label costs a machine only a fresh
   registration, but lease addresses that name it stop resolving in between
-- The per-key rate must let a node reconnect after its usual backoff, which starts at one second and reaches 30 seconds
+- The per-source rate must let an unapproved node reconnect after its usual backoff, which starts at one second and
+  reaches 30 seconds
+- The lease and result counts must cover a busy machine that nobody approved, since such a machine works normally while
+  cross-user features are off
+- Claim sizes must fit what nitipan already writes, such as a claim on a repo with many root commits
 
 ### What are the new broker-host commands?
 
@@ -223,14 +256,6 @@ the per-source limit for every new machine.
 2. Read the client address from a header, only when the connection comes from a proxy named in the broker config. This
    adds scope: a config field and a trust rule
 
-### Are the broker's other unapproved writes limited too?
-
-With cross-user features off, an unapproved node can also claim leases and report mail. `POST /v1/pair` takes an
-unapproved key at any time. Each call can write the store.
-
-1. No addition. Registration is limited, and the risk below stays
-2. Apply the per-key limit to every call an unapproved key makes. This adds scope: calls other than registration
-
 ### Are pending admissions and unfinished sign-ins capped too?
 
 Both can grow on the sign-in page. A pending admission needs a successful sign-in at the identity provider, and is
@@ -250,9 +275,12 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - **An ingress makes every machine one source** — likelihood: high once NIT-012 ships, impact: medium.
   One noisy host then delays every new machine. Mitigation: the owner can approve or admit a fingerprint in advance. "How
   does the broker find a node's source address behind an ingress?" decides whether to do more.
-- **An unapproved node can still force store writes** — likelihood: low, impact: medium.
-  Claims, mail reports, and pairing each write the store. "Are the broker's other unapproved writes limited too?" decides
-  whether to limit them.
+- **A flood delays an unapproved machine's reconnect** — likelihood: low, impact: medium.
+  An unapproved machine shares its limits with new keys. During a flood it may reconnect late and lose its lease. Accepted
+  by the user: approving or admitting the machine exempts it.
+- **A limit refuses honest work** — likelihood: low, impact: medium.
+  A claim size or lease count set too low refuses a real claim. Mitigation: the refusal names the limit, and approving the
+  machine lifts the count and the rate.
 - **Deleting a label cannot be undone** — likelihood: low, impact: medium.
   The delete drops delegations, queued mail, and the last bound user. Mitigation: it works only on a label that was
   already forgotten, and it prints what it removed.
@@ -283,27 +311,45 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
   node that was only admitted
 - The refusal at the cap says how to approve or admit the node
 - The comment on the pending-key cap says what that cap bounds
+- An admitted node that loses its stream before it is paired registers again past the cap, with no second admission
+- A store that holds more unapproved labels than the cap at upgrade comes down to the cap, and no connected node loses its
+  label
+- An older broker starts on a store with approvals and admissions in advance, and treats those machines as unapproved
+- `docs/operations/broker.md` records the exception to the store version rule
 
 ### M2: Rate-limit registrations
 
 **Status:** NOT STARTED
 
 - A host over its limit is refused, and the refusal causes no store write
-- Repeating one registered, unapproved key with a new host name each time is held to the per-key limit
+- Repeating a registered, unapproved key is held to the same limits as a new key. So is rotating many registered keys, and
+  presenting one registered key with new machine IDs
 - A registration that changes nothing stored causes no store write
-- An approved key reconnects while every limit is used up
+- An approved key and an admitted key register while every limit is used up
 - The global ceiling holds against many source addresses
 - The table of sources is bounded, and IPv6 addresses count by prefix
 
-### M3: Delete a forgotten label
+### M3: Bound what an unapproved node can store
+
+**Status:** NOT STARTED
+
+- A claim with a field over its size limit is refused with no store write, from an approved node too
+- An unapproved node that keeps claiming stops at its lease and result counts, and the store stays under a stated size
+- A result counts against its machine after its label was evicted and registered again
+- An unapproved node that repeats claims, pairing, or mail reports is held to its rate
+- A renewal within its term is never refused by a limit, so a live lease is not lost to one
+- An approved node is held to no count or rate
+
+### M4: Delete a forgotten label
 
 **Status:** NOT STARTED
 
 - Deleting a label that is not forgotten is refused, and the error says to forget it first
 - A delete bounces queued mail to its senders, ends the label's leases, and drops its delegations in one store write
 - Mail the label sent is still delivered after a delete. When it later fails, no bounce is queued for the label
-- A delete also removes the label's sessions, binding, pairing code, node record, pin, and lease rows, and closes any open
-  stream
+- A delete also removes the label's sessions, binding, pairing code, node record, pin, and lease rows, closes any open
+  stream, and drops its queued events
+- Mail the label sent to itself leaves no bounce behind
 - The command prints each lease it ended, how much mail and how many delegations it removed, and any awaited approval it
   discarded
 - The same machine registers again as an unapproved, unbound label with no delegation
@@ -324,8 +370,13 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
   - Only a live lease protects an unapproved label. The earlier choice said any lease or mail. An unapproved label can
     neither send nor receive mail, so the mail rule is gone.
 - 2026-12-20 (addition): The user added field size limits and admission past the cap without approval.
-- 2026-12-20: The user extended the delete to mail the label sent.
+- 2026-12-20 (addition): The user extended the delete to mail the label sent.
 - 2026-12-20 (new-proposal): The skew behavior follows from keeping the wire format unchanged.
+- 2026-12-20: A second critique pass showed that a host could get around a limit for each registered key, and that an
+  admitted key was not exempt. The user chose one rule for all unapproved keys. Approved and admitted keys are exempt.
+- 2026-12-20 (addition): The user added bounds on what an unapproved node can store after it registers, in size, count,
+  and rate. This widens the proposal beyond registration. It settles the open question about other unapproved writes.
+- 2026-12-20: The user chose to keep the store at version 2.0, as an exception to the store's version rule.
 
 ## References
 
