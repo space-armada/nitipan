@@ -21,6 +21,13 @@ store makes every later write slower, for every node. A failed write, such as on
 - No code deletes from `Labels`. `nitipan broker forget` keeps the label's row and its forgotten pin.
 - No registration route has a rate limit.
 
+NIT-006 accepted the growth of `KeySchemes`. Its Decision Log says the marks are never pruned, "since a forgotten key's
+mark must outlive it", and that a host registering fresh keys "grows them, as it already grows the label table". The
+comment on `maxPendingKeys` contradicts that.
+
+`LabelRecord.LastSeen` is set only at registration. A node that stays connected keeps an old time, so expiry cannot use
+it as it is. `nitipan broker bindings` prints that old time, and the 30-day cleanup of lapsed leases reads it.
+
 `PendingAdmissions` has no cap either. Growing it takes a successful sign-in at the identity provider, so the exposure
 is smaller.
 
@@ -39,6 +46,8 @@ Expected: the store stops growing at some bound. Actual, from a temporary test o
 | step 2 | 201 | 201 | 201 | 208 | 101,725 |
 
 ## Fix
+
+NIT-011 drafts the fix.
 
 Dropping the `KeySchemes` entry of an evicted pending key needs care. The mark records that a key once crossed plain
 HTTP. A key that comes back after eviction would lose that mark.
