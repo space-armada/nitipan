@@ -15,9 +15,9 @@
 
 ## Summary
 
-Ship a container image and a Kustomize base that run the nitipan broker on Kubernetes. The broker needs three small
-changes: a store volume check that works on Linux, a config file that root may own, and an
-`--insecure` flag that lets it listen on `0.0.0.0` without TLS.
+Ship a container image and a Kustomize base that run the nitipan broker on Kubernetes. The broker needs four small
+changes: a store volume check that works on Linux, a config file that root may own, an `--insecure` flag that lets it
+listen on `0.0.0.0` without TLS, and a health route.
 
 ## Motivation
 
@@ -57,6 +57,10 @@ overlay filesystem and tmpfs are refused too, since both lose the store with the
 The store is one JSON file under an exclusive lock, so only one broker can run. A StatefulSet with one replica stops the
 old pod before it starts the new one. Live leases already survive a broker restart.
 
+The claim comes from `volumeClaimTemplates`, so deleting the StatefulSet leaves the store in place. `store` is one
+directory below the mount, such as `/data/nitipan/broker.json`. The broker creates that directory itself. It refuses the
+root of the volume, which belongs to root. `fsGroup` lets the broker write there.
+
 The base sets `fsGroupChangePolicy: OnRootMismatch`. Without it, Kubernetes can loosen the store directory's mode on a
 remount, and the broker refuses a directory open to its group.
 
@@ -80,21 +84,22 @@ TLS in front of it. `nitipan broker --insecure` skips that refusal and logs a wa
 refusal stays, and its error names the flag.
 
 The base passes `--insecure` and sets `"listen": "0.0.0.0:8443"`. The flag changes only the listen rule. Cross-user
-features still refuse that listener.
+features still refuse to turn on with that listener.
 
 **Decided by:** user, 2026-12-20
 
-### Probes use the TCP port
+### A health route answers 200
 
-The broker exits when a store write fails, so a process that still listens is a good enough signal. No health endpoint is
-added.
+`GET /healthz` answers 200 with no authentication and no detail. The pod's probes use it. Some ingresses, such as GKE's
+built-in one, send traffic only to a backend that answers an HTTP health check. The broker has no route today that
+would pass one.
 
 **Decided by:** new-proposal, 2026-12-20
 
 ### Admin commands run through kubectl exec
 
 `kubectl exec` into the pod is access to the broker host. ADR-08's existing rule applies unchanged: no agent session may
-have it. The docs say so in one sentence.
+have it. The docs say that no agent session may read the kubeconfig that can exec into this pod.
 
 **Decided by:** new-proposal, 2026-12-20
 
@@ -109,6 +114,9 @@ ingress that re-encrypts. This proposal adds nothing for them.
 
 Nothing Linux runs on the development machine. Cloud Build builds the image and starts the broker in it.
 
+The image has a numeric user with a passwd entry. Kubernetes cannot tell that a named user is not root, and the broker
+finds its config through the user database.
+
 **Decided by:** new-proposal, 2026-12-20
 
 ## Design Decisions (Open)
@@ -117,6 +125,8 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 
 - Artifact Registry, pushed by the Cloud Build trigger that already runs on main. Recommended, since CI is already there
 - GitHub Container Registry, which needs a push credential in Cloud Build
+
+Either way, a pull request build never publishes, and the cluster needs read access to the registry.
 
 ## Risks
 
@@ -136,18 +146,20 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - The broker opens a store on ext4, XFS, or Btrfs on Linux
 - The broker refuses a store on NFS, CephFS, overlay, tmpfs, or an unknown type, and the error names the type
 - The macOS check behaves as before
+- `make ci` and Cloud Build pass, including on a container whose temp directory is an overlay filesystem
 - The broker loads a config file that root owns, and still refuses one that a third user owns
 - With `--insecure`, the broker starts on `0.0.0.0` without TLS and logs a warning
 - Without it, the broker still refuses that address, and the error names the flag
 - Cross-user features still refuse to turn on there
+- `GET /healthz` answers 200 without a key
 
 ### M2: Container image
 
 **Status:** NOT STARTED
 
-- Cloud Build builds the image, and the broker in it runs as a non-root user
-- In Cloud Build, the broker starts in the image, accepts a TCP connection, and exits cleanly on `SIGTERM`
-- A build on main publishes the image
+- Cloud Build builds the image, and the broker in it runs as a non-root numeric user
+- In Cloud Build, the broker starts in the image with its store on a mounted volume, answers `/healthz`, and exits cleanly on `SIGTERM`
+- A build on main publishes the image, and a pull request build does not
 
 ### M3: Kustomize base and docs
 
@@ -156,7 +168,9 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - The base renders with `kustomize build`
 - On the user's cluster, a node registers through the ingress, and `nitipan broker approve` works through `kubectl exec`
 - On the user's cluster, a lease survives deleting the pod
-- `docs/operations/` covers deploying, upgrading, and backing up the broker on Kubernetes
+- On the user's cluster, a node's stream stays connected through the ingress, or the docs name the timeout to raise
+- `docs/operations/` covers deploying, upgrading, and backing up the broker on Kubernetes. That includes rolling
+  back an image that never became ready, which takes deleting the stuck pod
 
 ## Decision Log
 
@@ -169,6 +183,9 @@ Nothing Linux runs on the development machine. Cloud Build builds the image and 
 - 2026-12-20: (new-proposal) Dropped the `--listen` flag that carried the pod's IP. The user rejected it. The broker warns
   about a public or wildcard address without TLS instead of refusing it.
 - 2026-12-20: The user chose an `--insecure` flag over a warning for everyone. The refusal stays the default.
+- 2026-12-20: (new-proposal, addition) A critique pass found no defect in the overall design. `GET /healthz` replaces TCP
+  probes, since some ingresses need an HTTP health check. The store path, the claim, the user ID, and the kubeconfig
+  rule are now stated.
 
 ## References
 
