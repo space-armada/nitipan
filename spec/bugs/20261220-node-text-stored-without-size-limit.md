@@ -27,10 +27,14 @@ then 9,444,124.
 
 Three breaks with 4 MiB of text each grew another store to 12.6 MB.
 
+Short fields do not prevent it. A snapshot with 5,000 small mirrored leases on one repo made each claim add about 4 MB.
+Each overlap in a result also repeats the claim itself. With a 4 KB claim description, each claim added about 24.6 MB.
+
 ## Fix
 
 Refuse a `liveness` that is not a known value. Limit the length of every text field a node sends that the broker can store.
+Limit the total size of a stored result too.
 
-NIT-011 covers claims, breaks, and releases. A limit on mirrored text waits on a pending override there. The design call is
+NIT-011 covers the fields of a claim. Limits on the rest wait on a pending override there. The design call is
 whether to refuse an oversize mirrored lease or treat it as unknown. Refusing the whole snapshot would end the node's
 session.

@@ -147,14 +147,18 @@ Limiting size and count alone was rejected, since a node could still force frequ
 node.
 
 **Decided by:** user, 2026-12-20
-**Pending override:** make two changes. Recommended by new-proposal.
+**Pending override:** make three changes. Recommended by new-proposal.
 
-- Limit the size of all text from a node that the broker can store, not only a claim's own fields. The main case is a
-  mirrored lease in a snapshot. Its text is copied into the stored result of any claim it overlaps, an approved node's
-  claim included
+- Limit the length of every text field from a node that the broker can store, and the total size of a stored result. A
+  mirrored lease in a snapshot is copied into the result of any claim it overlaps, an approved node's claim included. A
+  length limit alone is not enough, since one snapshot can hold thousands of short leases. A replayed result may then
+  list fewer overlaps than the first answer did
 - Remove a label's stored results when the label expires or is evicted. As written, a host can rotate machine IDs and
   leave a full count of results behind each one for 7 days. The cost is that a very late retry from an evicted label runs
   again, where it would have replayed its result
+- Never refuse, for a count or a rate, a release that ends a lease the node holds, or a snapshot or heartbeat. As written,
+  every writing call is limited. A node refused a release keeps renewing a lease its user gave up. A node refused a
+  snapshot ends its session and must register again. A release that ends nothing stays limited
 
 ### Deleting a forgotten label
 
@@ -293,8 +297,8 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
   An unapproved machine shares its limits with new keys. During a flood it may reconnect late and lose its lease. Accepted
   by the user: approving or admitting the machine exempts it.
 - **Mirrored text and rotated labels still grow the store** — likelihood: low, impact: high.
-  In a probe, one snapshot with 1 MiB of text made each later claim that overlapped it add about 3 MB. Results also outlive
-  a label that a host rotates away. Not mitigated until the user answers the pending override on "What an unapproved node
+  In a probe, one snapshot with 1 MiB of text made each later claim that overlapped it add about 3 MB. A snapshot with 5,000
+  short leases made each one add about 4 MB. Results also outlive a label that a host rotates away. Not mitigated until the user answers the pending override on "What an unapproved node
   can store".
 - **An admitted key opens the cap to many machine IDs** — likelihood: low, impact: medium.
   It takes someone who can read that key, such as a session on the admitted machine. Not mitigated until the user answers
@@ -357,13 +361,11 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - A claim with a field over its size limit is refused with no store write, from an approved node too
 - An unapproved node that keeps claiming stops at its lease and result counts, and the store stays under a stated size
 - A result counts against its machine after its label was evicted and registered again
-- An unapproved node that repeats claims, pairing, or mail reports is held to its rate
+- An unapproved node that repeats claims, releases, breaks, fence reports, pairing, or mail reports is held to its rate
 - A renewal within its term is never refused by a limit, so a live lease is not lost to one. A renew call that also revives
   a lapsed lease over the limit still renews the live ones
 - A renewal whose liveness is not a known value is refused
-- The name a break or release records on an ended lease has a size limit
-- A release works at the result count and at the rate limit
-- A snapshot or heartbeat is never refused by a count or a rate
+- A revival refused by a limit is not answered as not found or ended, since a node drops its lease on either answer
 - Taken and ended leases count toward the lease count until their node acks them
 - An approved node is held to no count or rate
 
@@ -407,6 +409,11 @@ stored. An unfinished sign-in needs no login. It is held in memory and expires a
 - 2026-12-20 (new-proposal, override pending): A third critique pass found two ways past the settled limits. Mirrored text
   and results left by rotated labels still grow the store. An admitted key is exempt under any machine ID. Each
   recommendation is recorded under the user's decision, which stays as written. Other findings became milestone checks.
+- 2026-12-20 (new-proposal, override pending): A closing check found two defects in those edits. A length limit does not
+  bound the number of mirrored leases in a result. Two milestone checks exempted releases and snapshots from a limit the
+  user applied to every call. The override now covers both, and the two checks are gone. A third, on the text a break or
+  release records, is gone too, since it rested on the override. No critique pass has checked this last change. If the
+  user accepts the override, M3 gains checks for it, and its check that a result outlives its label is dropped.
 
 ## References
 
