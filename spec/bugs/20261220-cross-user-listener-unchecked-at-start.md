@@ -29,6 +29,3 @@ This is a design call:
 - Refuse to start, with an error that names both ways out. Nothing crosses the network in the clear, but the owner's own
   leases stop too
 - Start with cross-user features inactive until the listener qualifies, and log a warning
-
-NIT-012 decides it: the broker refuses to start. Suspending the features would let other users' nodes send their keys
-over the plain hop before the broker refused them. NIT-012 M1 builds it.

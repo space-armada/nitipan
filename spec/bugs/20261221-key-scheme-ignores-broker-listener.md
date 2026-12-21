@@ -28,5 +28,5 @@ Expected: the enable command refuses the key until it is replaced. By the trace,
 
 ## Fix
 
-NIT-012 decides it. At registration, the broker marks a key `http` when its own listener is neither loopback nor
-serving TLS, whatever the node reports. NIT-012 M1 builds it.
+This is a design call. One option is to mark a key `http` at registration when the broker's own listener is neither
+loopback nor serving TLS, whatever the node reports.

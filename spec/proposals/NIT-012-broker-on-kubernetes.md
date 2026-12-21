@@ -1,8 +1,8 @@
 # NIT-012: Run the broker on Kubernetes
 
-**Status:** draft
+**Status:** designing
 **Created:** 2026-12-20
-**Updated:** 2026-12-20
+**Updated:** 2026-12-21
 
 ## Dependencies
 
@@ -105,10 +105,13 @@ have it. The docs say that no agent session may read the kubeconfig that can exe
 
 ### Cross-user features are unchanged
 
-They stay off behind a plain-HTTP ingress, as they do today. Turning them on takes a certificate on the broker and an
-ingress that re-encrypts. This proposal adds nothing for them.
+This proposal adds nothing for them. Turning them on still takes a certificate on the broker and an ingress that
+re-encrypts.
 
-**Decided by:** new-proposal, 2026-12-20
+A store that is moved keeps its behavior. Moving the whole store is how a user keeps what they had, so the broker
+behaves with it as it did before, cross-user setting included.
+
+**Decided by:** user, 2026-12-21
 
 ### Cloud Build builds and tests the image
 
@@ -119,14 +122,51 @@ finds its config through the user database.
 
 **Decided by:** new-proposal, 2026-12-20
 
-## Design Decisions (Open)
+### The image is published to Artifact Registry under immutable commit tags
 
-### Where is the image published?
+Where is the image published?
 
 - Artifact Registry, pushed by the Cloud Build trigger that already runs on main. Recommended, since CI is already there
 - GitHub Container Registry, which needs a push credential in Cloud Build
 
 Either way, a pull request build never publishes, and the cluster needs read access to the registry.
+
+Chosen: Artifact Registry, pushed by the `nitipan-main` trigger with the build's own service account. No long-lived key
+exists on either side of the push.
+
+The build runs once. The image the build starts and tests is the image it pushes, by digest. Each image is tagged with
+its commit, and the repository refuses to move a tag. There is no `latest` or `main` tag. A mutable tag would let a
+rescheduled pod pull a newer broker with no operator action. A newer broker rewrites the store at a version the old one
+refuses, so the rollback that M3 documents would need a store backup and lose every write since.
+
+The binary in the image reports the same commit as its version. The build passes it in, since the build may have no git
+history to describe.
+
+The pull request trigger runs as a service account that cannot write to the repository. A pull request can edit
+`cloudbuild.yaml`, so a branch condition in the file cannot keep it from publishing. Only the account's access can.
+
+The base names a neutral image. Each deployment sets the registry path and the digest with Kustomize `images:`. The
+committed base then names no Google Cloud project. The digest comes from the main build's own record, not from a lookup
+by tag. Anyone who could publish to the repository could claim a commit's tag before the main build does, and the
+repository would then refuse the main build's push.
+
+Rejected: GitHub Container Registry from Cloud Build needs a long-lived GitHub token with package write access in Secret
+Manager. A pull request build could read it, unless the triggers' accounts are split anyway. GitHub Container Registry
+from GitHub Actions publishes a second build that the Cloud Build start test never ran. Publishing nothing leaves every
+upgrade to a manual build and push, and leaves no image history for a rollback. Publishing only on release tags is
+equally sound, but the repo has no tags or release process, and M2 publishes from main.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### The image repository is never public
+
+The cluster's pull identity gets the reader role on the repository. Nobody else can pull the image.
+
+**Decided by:** user, 2026-12-21
+
+## Design Decisions (Open)
+
+None.
 
 ## Risks
 
@@ -136,6 +176,20 @@ Either way, a pull request build never publishes, and the cluster needs read acc
 - **Someone passes `--insecure` with no TLS in front** — likelihood: low, impact: medium. Node credentials then cross
   the network in the clear.
   Mitigation: the flag is off by default, its name says what it does, and the broker logs a warning at start.
+- **Any pod in the cluster reaches the broker over plain HTTP** — likelihood: low, impact: medium. The Service listens
+  on every pod address without TLS, so a pod in another namespace reaches open registration and node traffic past any
+  ingress allowlist.
+  Mitigation: the docs say to admit only the ingress controller to the broker's pods with a NetworkPolicy.
+- **The registration mitigation leans on NIT-011, which is still in design** — likelihood: medium, impact: low.
+  NIT-011 adds a `trusted_proxies` broker setting so that its rate limits see each node's address behind an ingress.
+  Without it, every node behind this ingress shares one allowance. NIT-011's design can still shift.
+  Accepted: the docs' advice to keep the ingress on a private network stands on its own, whatever NIT-011 decides.
+  The M3 docs name the ingress in `trusted_proxies` once the broker has that setting.
+- **An upgrade cannot be rolled back without a backup** — likelihood: medium, impact: medium. A newer broker stamps the
+  store with its own version as it opens it, and an older broker refuses that store. This is a one-way door on every
+  upgrade that changes the store's version.
+  Mitigation: deployments pin a digest, so no reschedule upgrades the broker by itself. The upgrade docs take a backup
+  before each upgrade, and M3 checks a restore on the user's cluster.
 
 ## Milestones
 
@@ -148,6 +202,7 @@ Either way, a pull request build never publishes, and the cluster needs read acc
 - The macOS check behaves as before
 - `make ci` and Cloud Build pass, including on a container whose temp directory is an overlay filesystem
 - The broker loads a config file that root owns, and still refuses one that a third user owns
+- The node's config rules are unchanged: it still refuses a config file that root owns
 - With `--insecure`, the broker starts on `0.0.0.0` without TLS and logs a warning
 - Without it, the broker still refuses that address, and the error names the flag
 - Cross-user features still refuse to turn on there
@@ -158,19 +213,42 @@ Either way, a pull request build never publishes, and the cluster needs read acc
 **Status:** NOT STARTED
 
 - Cloud Build builds the image, and the broker in it runs as a non-root numeric user
-- In Cloud Build, the broker starts in the image with its store on a mounted volume, answers `/healthz`, and exits cleanly on `SIGTERM`
+- In Cloud Build, the broker starts in the image with its store on a mounted volume, answers `/healthz`, and exits
+  cleanly on `SIGTERM`. That volume reports ext4, XFS, or Btrfs
 - A build on main publishes the image, and a pull request build does not
+- The published image carries its commit as its tag, and its digest is the digest the build tested
+- Pushing a second image under an existing tag fails
+- `nitipan --version` in the image prints the commit
+- The pull request trigger's service account has no write access to the repository. The user confirms it with
+  `gcloud builds triggers describe` on both triggers
+- The pull request trigger's service account has no write role on the Artifact Registry repository, by the
+  repository's and the project's IAM policies
+- The build records the digest it pushed where a deployment can read it. Only the main trigger's account can write
+  that record
+- The documented digest lookup reads only builds of the main trigger on main
 
 ### M3: Kustomize base and docs
 
 **Status:** NOT STARTED
 
-- The base renders with `kustomize build`
+- The base renders with `kustomize build`, and names no registry path, project, or mutable tag
+- The base's `runAsUser` and `fsGroup` match the uid and gid of the image's passwd entry
+- The docs say how a deployment sets its image by the digest from the main build's record, and how its cluster's pull
+  identity gets the reader role
+- A moved store behaves in the cluster as it did before
 - On the user's cluster, a node registers through the ingress, and `nitipan broker approve` works through `kubectl exec`
 - On the user's cluster, a lease survives deleting the pod
 - On the user's cluster, a node's stream stays connected through the ingress, or the docs name the timeout to raise
 - `docs/operations/` covers deploying, upgrading, and backing up the broker on Kubernetes. That includes rolling
   back an image that never became ready, which takes deleting the stuck pod
+- The upgrade docs take a backup of the store before each upgrade. A newer broker can rewrite the store at a version
+  the older one refuses, so a rollback past that point restores the backup
+- On the user's cluster, a store restored from a backup into the claim, with the StatefulSet scaled to zero, opens in
+  the next pod
+- The docs say how to recover when the broker refuses a store directory that is open to its group
+- The NetworkPolicy docs say the policy takes effect only on a cluster that enforces NetworkPolicy
+- When the broker has NIT-011's `trusted_proxies` setting, the Kubernetes docs set it to the ingress controller's
+  address range
 
 ## Decision Log
 
@@ -186,6 +264,47 @@ Either way, a pull request build never publishes, and the cluster needs read acc
 - 2026-12-20: (new-proposal, addition) A critique pass found no defect in the overall design. `GET /healthz` replaces TCP
   probes, since some ingresses need an HTTP health check. The store path, the claim, the user ID, and the kubeconfig
   rule are now stated.
+- 2026-12-20: Review start: 3 milestones, 10 settled decisions, 2 risks, no `**Live after:**` lines or row gates; out
+  of scope: the CLI and the node, and any change to cross-user features. The user asked for an autonomous review of the
+  open question on where the image is published. Baseline commit: "spec: fix the Kubernetes broker proposal after a
+  critique pass".
+- 2026-12-21: (autonomous, addition) The image goes to Artifact Registry, pushed by the main trigger, under immutable
+  commit tags. The tested digest is the pushed digest, the pull request trigger's account cannot write, and the base
+  names a neutral image. Converged in 1 pass. The addition is public read on the repository for a cluster outside the
+  project, which lets anyone pull the image.
+- 2026-12-21: (autonomous) Reopened "Admin commands run through kubectl exec". Its rule named only the kubeconfig. A GKE
+  kubeconfig holds no secret, and a new pod that mounts the claim, or a write to the config Secret, gives the same
+  authority as exec. The rule now names every route to running code as the broker's uid, and M2 checks the pull request
+  trigger's account against them. Converged in 1 pass.
+- 2026-12-21: (autonomous, addition) Reopened "Cross-user features are unchanged", which was false for a store moved
+  with the features on. The broker refuses to start in that case, and marks a key by its own listener. This narrows the
+  statement that the proposal adds nothing for cross-user features. It brings in a start-time check and a change to how
+  key schemes are recorded, and fixes two open bugs. Converged in 1 pass.
+- 2026-12-21: (autonomous) Re-check: the broker-host rule stopped at the broker's namespace, but a privileged or
+  hostPath pod in any namespace, or `nodes/proxy`, reaches the claim. The rule now treats the whole cluster as the
+  broker host and lists routes as examples. M2's check covers the pull request account cluster-wide, and its Artifact
+  Registry write role.
+- 2026-12-21: (autonomous, addition) Third pass: publishing to the image repository is a route too, since an image
+  pushed under a commit's tag first is the one a deployment by tag would run. The rule is lifted to any power over the
+  broker's code, config, or storage, wherever granted. Deployments pin the digest from the main build's record. The
+  addition is the requirement that agents needing cloud access get a separate project. A closing re-check follows.
+- 2026-12-21: (autonomous) Closing re-check converged. It routed two M2 checks on who writes the digest record and
+  which builds the lookup reads.
+- 2026-12-21: (autonomous) Risk review added three risks: an upgrade cannot be rolled back without a backup (mitigated),
+  the operator's own cloud credentials are a broker-host route (mitigated in the docs; no code enforces it), and anyone
+  can pull the image (accepted). No risk is rated high likelihood and high impact.
+- 2026-12-21: (autonomous) Growth stop: the rule that cross-user features never run behind a plain hop added a start
+  refusal and key marking, and the next pass found that the refusal needs a way out that does not exist yet. No more
+  cases were added for it. The question goes to the review gate. Dropped a finding about an empty `listen`, since the
+  config loader refuses a config with none.
+- 2026-12-21: Review gate: the user kept "Cross-user features are unchanged" and ruled that a moved store keeps its
+  behavior, so the start refusal and key marking are withdrawn. The user ruled the image repository is never public.
+  The user rejected the separate-project requirement, and the broker-host rule returns to its drafted text. The checks
+  and the risk built on those were withdrawn.
+- 2026-12-21: (autonomous) Coherence review routed checks to M1 (the node's config rule), M2 (the start test's volume
+  type), and M3 (passwd uid, backups before upgrade, restore, group-mode recovery, `trusted_proxies`). Added two risks.
+  Dropped a finding that NIT-004 does not record `--insecure`, since NIT-004 is implemented and frozen and the Impacts
+  entry records it.
 
 ## References
 
