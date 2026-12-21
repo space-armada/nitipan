@@ -1,6 +1,6 @@
 # NIT-012: Run the broker on Kubernetes
 
-**Status:** designing
+**Status:** accepted
 **Created:** 2026-12-20
 **Updated:** 2026-12-21
 
@@ -269,6 +269,7 @@ None.
   type), and M3 (passwd uid, backups before upgrade, restore, group-mode recovery, `trusted_proxies`). Added two risks.
   Dropped a finding that NIT-004 does not record `--insecure`, since NIT-004 is implemented and frozen and the Impacts
   entry records it.
+- 2026-12-21: The user accepted the proposal. No decision earns an ADR.
 
 ## References
 
