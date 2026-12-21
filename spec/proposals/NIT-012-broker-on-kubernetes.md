@@ -122,39 +122,11 @@ finds its config through the user database.
 
 **Decided by:** new-proposal, 2026-12-20
 
-### The image is published to Artifact Registry under immutable commit tags
+### Cloud Build pushes the image to Artifact Registry
 
-Where is the image published?
-
-- Artifact Registry, pushed by the Cloud Build trigger that already runs on main. Recommended, since CI is already there
-- GitHub Container Registry, which needs a push credential in Cloud Build
-
-Either way, a pull request build never publishes, and the cluster needs read access to the registry.
-
-Chosen: Artifact Registry, pushed by the `nitipan-main` trigger with the build's own service account. No long-lived key
-exists on either side of the push.
-
-The build runs once. The image the build starts and tests is the image it pushes, by digest. Each image is tagged with
-its commit, and the repository refuses to move a tag. There is no `latest` or `main` tag. A mutable tag would let a
-rescheduled pod pull a newer broker with no operator action. A newer broker rewrites the store at a version the old one
-refuses, so the rollback that M3 documents would need a store backup and lose every write since.
-
-The binary in the image reports the same commit as its version. The build passes it in, since the build may have no git
-history to describe.
-
-The pull request trigger runs as a service account that cannot write to the repository. A pull request can edit
-`cloudbuild.yaml`, so a branch condition in the file cannot keep it from publishing. Only the account's access can.
-
-The base names a neutral image. Each deployment sets the registry path and the digest with Kustomize `images:`. The
-committed base then names no Google Cloud project. The digest comes from the main build's own record, not from a lookup
-by tag. Anyone who could publish to the repository could claim a commit's tag before the main build does, and the
-repository would then refuse the main build's push.
-
-Rejected: GitHub Container Registry from Cloud Build needs a long-lived GitHub token with package write access in Secret
-Manager. A pull request build could read it, unless the triggers' accounts are split anyway. GitHub Container Registry
-from GitHub Actions publishes a second build that the Cloud Build start test never ran. Publishing nothing leaves every
-upgrade to a manual build and push, and leaves no image history for a rollback. Publishing only on release tags is
-equally sound, but the repo has no tags or release process, and M2 publishes from main.
+The `nitipan-main` build pushes the image to Artifact Registry in its own project, tagged with the commit. Pull request
+builds do not push. The base names a neutral image, and each deployment sets the registry path and tag with Kustomize
+`images:`.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-21
 
@@ -188,8 +160,7 @@ None.
 - **An upgrade cannot be rolled back without a backup** — likelihood: medium, impact: medium. A newer broker stamps the
   store with its own version as it opens it, and an older broker refuses that store. This is a one-way door on every
   upgrade that changes the store's version.
-  Mitigation: deployments pin a digest, so no reschedule upgrades the broker by itself. The upgrade docs take a backup
-  before each upgrade, and M3 checks a restore on the user's cluster.
+  Mitigation: the upgrade docs take a backup before each upgrade, and M3 checks a restore on the user's cluster.
 
 ## Milestones
 
@@ -215,26 +186,16 @@ None.
 - Cloud Build builds the image, and the broker in it runs as a non-root numeric user
 - In Cloud Build, the broker starts in the image with its store on a mounted volume, answers `/healthz`, and exits
   cleanly on `SIGTERM`. That volume reports ext4, XFS, or Btrfs
-- A build on main publishes the image, and a pull request build does not
-- The published image carries its commit as its tag, and its digest is the digest the build tested
-- Pushing a second image under an existing tag fails
+- A build on main pushes the image to Artifact Registry, tagged with the commit, and a pull request build does not
 - `nitipan --version` in the image prints the commit
-- The pull request trigger's service account has no write access to the repository. The user confirms it with
-  `gcloud builds triggers describe` on both triggers
-- The pull request trigger's service account has no write role on the Artifact Registry repository, by the
-  repository's and the project's IAM policies
-- The build records the digest it pushed where a deployment can read it. Only the main trigger's account can write
-  that record
-- The documented digest lookup reads only builds of the main trigger on main
 
 ### M3: Kustomize base and docs
 
 **Status:** NOT STARTED
 
-- The base renders with `kustomize build`, and names no registry path, project, or mutable tag
+- The base renders with `kustomize build`, and names no registry path or project
 - The base's `runAsUser` and `fsGroup` match the uid and gid of the image's passwd entry
-- The docs say how a deployment sets its image by the digest from the main build's record, and how its cluster's pull
-  identity gets the reader role
+- The docs say how a deployment sets its image, and how its cluster's pull identity gets the reader role
 - A moved store behaves in the cluster as it did before
 - On the user's cluster, a node registers through the ingress, and `nitipan broker approve` works through `kubectl exec`
 - On the user's cluster, a lease survives deleting the pod
@@ -297,6 +258,9 @@ None.
   refusal and key marking, and the next pass found that the refusal needs a way out that does not exist yet. No more
   cases were added for it. The question goes to the review gate. Dropped a finding about an empty `listen`, since the
   config loader refuses a config with none.
+- 2026-12-21: The user pointed out the image location was never an open question: a Cloud Build image goes to
+  Artifact Registry. The decision is cut to that, and the tag, digest, and trigger-account rules the review added are
+  withdrawn.
 - 2026-12-21: Review gate: the user kept "Cross-user features are unchanged" and ruled that a moved store keeps its
   behavior, so the start refusal and key marking are withdrawn. The user ruled the image repository is never public.
   The user rejected the separate-project requirement, and the broker-host rule returns to its drafted text. The checks
