@@ -1,6 +1,6 @@
 # NIT-011: Bound What an Unapproved Host Can Do to the Broker
 
-**Status:** designing
+**Status:** accepted
 **Created:** 2026-12-20
 **Updated:** 2026-12-21
 
@@ -736,6 +736,7 @@ None.
 - 2026-12-21: ADR-05 amended as the user chose. Its Decision and Rationale became principles P1 to P5, and C1 releases an
   identity whose record never held authority. No decision in this proposal earns a new ADR: the limits and commands
   shape one component, and the identifier rule is ADR-05's.
+- 2026-12-21: The user accepted the proposal.
 
 ## References
 
