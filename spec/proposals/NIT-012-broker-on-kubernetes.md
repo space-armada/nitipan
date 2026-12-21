@@ -208,8 +208,9 @@ None.
   the next pod
 - The docs say how to recover when the broker refuses a store directory that is open to its group
 - The NetworkPolicy docs say the policy takes effect only on a cluster that enforces NetworkPolicy
-- When the broker has NIT-011's `trusted_proxies` setting, the Kubernetes docs set it to the ingress controller's
-  address range
+- When the broker has NIT-011's `trusted_proxies` setting, the Kubernetes docs set it to every proxy hop in front of the
+  broker, such as both the front end and the load balancer of GKE's HTTP(S) load balancer. A missing hop counts every
+  node as one source. Amended 2026-12-21; see Decision Log.
 
 ## Decision Log
 
@@ -270,6 +271,10 @@ None.
   Dropped a finding that NIT-004 does not record `--insecure`, since NIT-004 is implemented and frozen and the Impacts
   entry records it.
 - 2026-12-21: The user accepted the proposal. No decision earns an ADR.
+- 2026-12-21 (NIT-011 review): The `trusted_proxies` docs check named only the ingress controller's range. NIT-011
+  takes the rightmost forwarded address that is not a trusted proxy, and GKE's HTTP(S) load balancer appends its own
+  address. The check now names every hop. It said: "the Kubernetes docs set it to the ingress controller's address
+  range".
 
 ## References
 
