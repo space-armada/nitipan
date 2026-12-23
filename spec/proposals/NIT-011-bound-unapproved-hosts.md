@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-20
-**Updated:** 2026-12-21
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -737,6 +737,7 @@ None.
   identity whose record never held authority. No decision in this proposal earns a new ADR: the limits and commands
   shape one component, and the identifier rule is ADR-05's.
 - 2026-12-21: The user accepted the proposal.
+- 2026-12-23: Scheduled as NIT-011 M1-M5 in queue.md.
 
 ## References
 

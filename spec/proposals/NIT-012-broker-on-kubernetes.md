@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-20
-**Updated:** 2026-12-21
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -275,6 +275,7 @@ None.
   takes the rightmost forwarded address that is not a trusted proxy, and GKE's HTTP(S) load balancer appends its own
   address. The check now names every hop. It said: "the Kubernetes docs set it to the ingress controller's address
   range".
+- 2026-12-23: Scheduled as NIT-012 M1-M3 in queue.md.
 
 ## References
 
