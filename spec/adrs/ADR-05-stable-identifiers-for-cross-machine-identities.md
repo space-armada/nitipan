@@ -16,40 +16,36 @@ The obvious candidates change on their own. A filesystem path differs between ma
 network, and two machines can share one. A git remote URL differs between ssh aliases and forks. A name set in local
 config is missing on any machine nobody configured.
 
-## Decision
+## Principles
 
-Every identity that crosses machines, or that callers store, is derived from a stable identifier.
+- **P1**: Every identity that crosses machines, or that callers store, is derived from a stable identifier. Callers keep
+  these identities, so one that later names something else misroutes mail or lets two holders claim the same files.
+- **P2**: A stable identifier stays the same for the same thing across machines, networks, paths, and local
+  configuration. It is never reused for a different thing. Every machine that must agree on it derives it the same way,
+  or it is derived in one place. Two names for one thing fail open, as two holders that both succeed silently. One name
+  for two things fails closed, as a visible conflict.
+- **P3**: An identity is never keyed on a filesystem path, a host name, a remote URL, or a value from local
+  configuration. Such values may be shown beside an identity as a label. They never decide whether two identities are
+  equal. Each of them gives one thing two names under ordinary setups, and two things one name in others.
+- **P4**: The exact derivation and text form of each identity belong to the proposal that introduces it. A new kind of
+  identity, or a new format for an existing one, follows this decision without changing it. A format can change
+  without the principle changing.
+- **P5**: A migration that changes an existing identity's identifier follows these rules. A migration done wrong strands
+  or misroutes stored identities, so the rules must not change with the format:
+  - Every producer of an identifier states the derivation version it used. A reader refuses a version it does not know
+    rather than guessing
+  - The old and new identifiers both resolve during the migration. The component that resolves them keeps a mapping
+    from old to new until no stored copy of the old one can still arrive
+  - When old and new cannot be reconciled for some identity, the comparison fails closed: the identities are treated as
+    conflicting, never as distinct
+  - No identifier is ever reassigned to a different thing, during the migration or after it
 
-A stable identifier is one that:
+## Carve-outs
 
-- Stays the same for the same thing across machines, networks, paths, and local configuration
-- Is never reused for a different thing
-- Can be derived the same way by every machine that must agree on it, or is derived in one place
-
-An identity is never keyed on a filesystem path, a host name, a remote URL, or a value from local configuration. Such
-values may be shown beside an identity as a label. They never decide whether two identities are equal.
-
-The exact derivation and text form of each identity belong to the proposal that introduces it. A new kind of identity,
-or a new format for an existing one, follows this decision without changing it.
-
-A migration that changes an existing identity's identifier follows these rules:
-
-- Every producer of an identifier states the derivation version it used. A reader refuses a version it does not know
-  rather than guessing
-- The old and new identifiers both resolve during the migration. The component that resolves them keeps a mapping
-  from old to new until no stored copy of the old one can still arrive
-- When old and new cannot be reconciled for some identity, the comparison fails closed: the identities are treated as
-  conflicting, never as distinct
-- No identifier is ever reassigned to a different thing, during the migration or after it
-
-## Rationale
-
-Two names for one thing fail open: two holders claim the same files, and both succeed silently. One name for two
-things fails closed, as a visible conflict. A stable identifier keeps the first failure from arising out of ordinary
-configuration.
-
-Keeping the format out of the decision lets a proposal change a derivation without superseding the ADR. The migration
-rules are what must not change, since a migration done wrong strands or misroutes stored identities.
+- **C1** (relaxes P2 and P5): an identity whose record never held authority may be released when that record is
+  removed, and a different thing may later derive it. Nothing stored under such an identity confers a right, so a
+  reuse misroutes no authority. Keeping a record of every such identity forever would let any host that reaches the
+  system grow it without bound. An identity that ever held authority stays reserved after its record is removed.
 
 ## Consequences
 
@@ -65,7 +61,14 @@ rules are what must not change, since a migration done wrong strands or misroute
 - Keying identities on paths, host names, remote URLs, or configured names. Each one gives one thing two names under
   ordinary setups, and two things one name in others
 
+## Amendments
+
+- 2026-12-21: Rewrote the Decision and Rationale sections into principles P1 to P5, with no change in meaning. Added C1,
+  which releases an identity whose record never held authority. A system that must remove records left by hosts it
+  never approved could otherwise keep none of them, or keep all of them forever.
+
 ## References
 
 - NIT-004 (originating proposal)
 - NIT-007: addresses mail to sessions
+- NIT-011: releases unapproved machine labels under C1
