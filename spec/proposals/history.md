@@ -15,3 +15,4 @@
 | NIT-006 M1-M3 | NIT-007 M1, NIT-004 M3 | Binds the labels NIT-007 M1 pins. M2 filters NIT-004 M3's discovery |
 | NIT-008 M1-M4 | NIT-005 M1, NIT-007 M2, NIT-004 M3 | M2 extends NIT-005 M1's hook, M3 rings NIT-007's wake paths, M4 reads NIT-004 M3's discovery |
 | NIT-009 M1-M3 | None | |
+| NIT-010 M1-M3 | None | Fixes spec/bugs/20261114-cli-tests-near-go-timeout.md. M3 runs only if M2 misses 300 s |

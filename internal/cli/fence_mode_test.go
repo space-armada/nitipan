@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/space-armada/nitipan/internal/cli/clitest"
 	"github.com/space-armada/nitipan/internal/exitcode"
 )
 
@@ -68,6 +69,10 @@ type hostRefusalTest struct {
 
 	// WantReason is what the user must read of the host's refusal.
 	WantReason []string
+
+	// WantOutput is what the user must see of git's own output about the refusal, on stdout or stderr. It
+	// proves the strings the classifier reads are the ones git and receive-pack print.
+	WantOutput []string
 }
 
 var hostRefusalTests = []hostRefusalTest{
@@ -97,11 +102,13 @@ var hostRefusalTests = []hostRefusalTest{
 			}
 		},
 		WantReason: []string{"origin refused the fence ref refs/nitipan/fence/", "hook declined"},
+		WantOutput: []string{"[remote rejected] (hook declined)", "[remote rejected] (atomic push failure)", "no fence here"},
 	},
 }
 
 // With the key unset, a host refusal gets one lease-check push and a warning, and records nothing. The
-// next push tries the fence again, and lands it once the host accepts.
+// next push tries the fence again, and lands it once the host accepts. When the node is gone and the host
+// refuses again, the lease check cannot run, and the error leads with the host's refusal.
 func TestAnUnsetFenceModeFallsBackForOnePushAndTriesTheFenceOnTheNext(t *testing.T) {
 	for _, test := range hostRefusalTests {
 		t.Run(test.Name, func(t *testing.T) {
@@ -113,6 +120,7 @@ func TestAnUnsetFenceModeFallsBackForOnePushAndTriesTheFenceOnTheNext(t *testing
 			first := pw.push()
 			wantStatus(t, first, exitcode.OK)
 			wantContains(t, "stderr", first.Stderr, test.WantReason...)
+			wantContains(t, "output", first.Stdout+first.Stderr, test.WantOutput...)
 			wantContains(t, "stderr", first.Stderr, "lease check and not fencing", "nitipan.origin.fence", "to false", "to true")
 
 			if got, want := pw.remoteMain(), gitIn(t, pw.repo1, "rev-parse", "main"); got != want {
@@ -139,6 +147,18 @@ func TestAnUnsetFenceModeFallsBackForOnePushAndTriesTheFenceOnTheNext(t *testing
 			if got := pw.remoteFences(); !strings.Contains(got, "refs/nitipan/fence/"+pw.rootSHA+"/svc") {
 				t.Errorf("the next push did not try the fence again: %q", got)
 			}
+
+			test.Refuse(t, pw)
+			pw.m1.stop()
+			pw.commitIn(pw.repo1, "svc/c.txt")
+
+			unverified := pw.push()
+			wantStatus(t, unverified, exitcode.CouldNotVerify)
+			wantContains(t, "stderr", unverified.Stderr, "lease check and not fencing", "not a lost lease")
+
+			if cause, label := strings.Index(unverified.Stderr, test.WantReason[0]), strings.Index(unverified.Stderr, "could not verify"); cause < 0 || label < cause {
+				t.Errorf("the error must lead with the host's refusal, then say it could not verify:\n%s", unverified.Stderr)
+			}
 		})
 	}
 }
@@ -160,6 +180,7 @@ func TestAFenceModeOfTrueMakesAHostRefusalAnError(t *testing.T) {
 
 			wantStatus(t, res, exitcode.Error)
 			wantContains(t, "stderr", res.Stderr, test.WantReason...)
+			wantContains(t, "output", res.Stdout+res.Stderr, test.WantOutput...)
 			wantContains(t, "stderr", res.Stderr, "nitipan.origin.fence is true")
 			wantAbsent(t, "stderr", res.Stderr, "lease check and not fencing")
 
@@ -203,6 +224,10 @@ func TestAFenceModeOfFalseInTheGlobalConfigSkipsTheFenceAndNamesTheKeyOnlyWhenIt
 	unverified := pw.push()
 	wantStatus(t, unverified, exitcode.CouldNotVerify)
 	wantContains(t, "stderr", unverified.Stderr, "nitipan.origin.fence is false", "lease check and not fencing", "not a lost lease")
+
+	if cause, label := strings.Index(unverified.Stderr, "nitipan.origin.fence is false"), strings.Index(unverified.Stderr, "could not verify"); cause < 0 || label < cause {
+		t.Errorf("the error must lead with why the push has no fence, then say it could not verify:\n%s", unverified.Stderr)
+	}
 }
 
 type legacyTest struct {
@@ -370,18 +395,15 @@ func TestOnlyTheFallbackPushCarriesTheFallbackVariableEvenWhenTheCallerExportsIt
 	}
 }
 
-// realHook puts the real hook in machine 1's clone, as a process of its own. It runs the test binary as
-// nitipan under the agent identity of the fixture, so it tells the agent from the user and finds the
+// realHook puts the real hook in machine 1's clone, as a process of its own. It runs the test nitipan
+// command under the agent identity of the fixture, so it tells the agent from the user and finds the
 // agent's leases. An old hook is the same binary with two differences, which are the only ones that
 // matter to a new pusher. It never sees NITIPAN_FENCE_FALLBACK, and it reads no fence key from the user's
 // global configuration.
 func (pw *pushWorld) realHook(old bool) {
 	pw.t.Helper()
 
-	exe, err := os.Executable()
-	if err != nil {
-		pw.t.Fatal(err)
-	}
+	exe := clitest.NitBinary(pw.t)
 
 	words := []string{"exec", "env"}
 	if old {
@@ -389,7 +411,7 @@ func (pw *pushWorld) realHook(old bool) {
 	}
 
 	for _, kv := range []string{
-		asNitipanEnv + "=1", asStateEnv + "=" + pw.m1.w.state, asAgentPIDEnv + "=100", asMachineEnv + "=m1",
+		clitest.StateEnv + "=" + pw.m1.w.state, clitest.AgentPIDEnv + "=100", clitest.MachineEnv + "=m1",
 		"CLAUDE_PID=100", "CLAUDE_CODE_SESSION_ID=s1",
 	} {
 		words = append(words, strconv.Quote(kv))
@@ -476,150 +498,6 @@ func TestTheCurrentHookAcceptsTheSanctionedFallbackAndRunsItsOwnLeaseCheck(t *te
 	if got, want := pw.remoteMain(), gitIn(t, pw.repo1, "rev-parse", "main"); got != want {
 		t.Errorf("remote main = %s, want %s", got, want)
 	}
-}
-
-type hookModeTest struct {
-	Name string
-
-	// Setup is the shell the user runs, in the repository, to set the modes.
-	Setup string
-
-	// Push is how the agent pushes. It can set the fallback variable or point git at a global file.
-	Push string
-
-	// Want is what stderr must say, and the push must fail. The rig has no broker, so a lease check ends
-	// at the broker and a refusal ends at the missing fence refs.
-	Want []string
-
-	// Once is a line that stderr must carry exactly once.
-	Once string
-}
-
-const (
-	hookLeaseCheck = "so the push gets a lease check and not fencing"
-	hookRefuses    = "lacks the fence refs"
-	hookPush       = "git push origin main"
-)
-
-var hookModeTests = []hookModeTest{
-	{
-		Name: "unset with no variable refuses the fence-less push",
-		Push: hookPush,
-		Want: []string{hookRefuses},
-	},
-	{
-		Name: "unset with the variable naming the remote runs the lease check",
-		Push: "NITIPAN_FENCE_FALLBACK=origin " + hookPush,
-		Want: []string{hookLeaseCheck, "nitipan push chose a lease check for this push after origin refused the fence"},
-	},
-	{
-		Name: "unset with the variable naming another remote refuses",
-		Push: "NITIPAN_FENCE_FALLBACK=upstream " + hookPush,
-		Want: []string{hookRefuses},
-	},
-	{
-		Name:  "true refuses even with the variable",
-		Setup: `git config nitipan.origin.fence true`,
-		Push:  "NITIPAN_FENCE_FALLBACK=origin " + hookPush,
-		Want:  []string{hookRefuses},
-	},
-	{
-		Name:  "false runs the lease check and names the key",
-		Setup: `git config nitipan.origin.fence false`,
-		Push:  hookPush,
-		Want:  []string{hookLeaseCheck, "nitipan.origin.fence is false"},
-	},
-	{
-		Name:  "false in the global config runs the lease check",
-		Setup: `printf '[nitipan "origin"]\n\tfence = false\n' > "$HOME/.gitconfig"`,
-		Push:  `GIT_CONFIG_GLOBAL="$HOME/.gitconfig" ` + hookPush,
-		Want:  []string{hookLeaseCheck, "nitipan.origin.fence is false"},
-	},
-	{
-		Name:  "the old key acts as false",
-		Setup: `git config nitipan.origin.atomic false`,
-		Push:  hookPush,
-		Want:  []string{hookLeaseCheck, "nitipan.origin.atomic is false, which acts as nitipan.origin.fence=false", "nitipan setup git --install"},
-		Once:  "nitipan.origin.atomic is false in",
-	},
-	{
-		Name:  "a fence of true beats a leftover old key",
-		Setup: `git config nitipan.origin.atomic false; git config nitipan.origin.fence true`,
-		Push:  hookPush,
-		Want:  []string{hookRefuses, "nitipan.origin.fence wins"},
-		Once:  "nitipan.origin.atomic is false in",
-	},
-	{
-		Name:  "a remote named with a slash keeps its own mode",
-		Setup: `git config nitipan.team/origin.fence false`,
-		Push:  "git push team/origin main",
-		Want:  []string{hookLeaseCheck, "nitipan.team/origin.fence is false"},
-	},
-	{
-		Name:  "an invalid fence value fails the hook and names the key and file",
-		Setup: `git config nitipan.origin.fence maybe`,
-		Push:  hookPush,
-		Want:  []string{"nitipan.origin.fence", `"maybe"`, ".git/config", "not a boolean"},
-	},
-	{
-		Name:  "an invalid old value fails the hook and names the key and file",
-		Setup: `git config nitipan.origin.atomic perhaps`,
-		Push:  hookPush,
-		Want:  []string{"nitipan.origin.atomic", `"perhaps"`, ".git/config", "not a boolean"},
-	},
-}
-
-// The rig is slow to build, so every row shares one repository and an agent, and starts from no mode keys.
-func TestThePrePushHookReadsTheFenceModeAndAcceptsOnlyTheSanctionedFallback(t *testing.T) {
-	r := newRig(t)
-	r.must(r.user(remoteSetup))
-	r.must(r.user(`cd "$REPO"; git remote add team/origin "$ROOT/origin.git"`))
-
-	alpha := r.agent("alpha")
-	r.plantBrokerLease(alpha.claim("src"), 5, "src")
-	alpha.must(t, `echo x >> src/a.txt; git commit -qam c`)
-
-	for _, test := range hookModeTests {
-		t.Run(test.Name, func(t *testing.T) {
-			r.must(r.user(`cd "$REPO"
-for key in nitipan.origin.fence nitipan.origin.atomic nitipan.team/origin.fence; do git config --unset-all "$key"; done
-rm -f "$HOME/.gitconfig"
-` + test.Setup + "\ntrue\n"))
-
-			res := alpha.run(test.Push)
-			if res.Status == 0 {
-				t.Fatalf("the push must fail\n%s%s", res.Stdout, res.Stderr)
-			}
-
-			for _, want := range test.Want {
-				if !strings.Contains(res.Stderr, want) {
-					t.Errorf("stderr lacks %q:\n%s", want, res.Stderr)
-				}
-			}
-
-			if test.Once != "" && strings.Count(res.Stderr, test.Once) != 1 {
-				t.Errorf("stderr has %q %d times, want once:\n%s", test.Once, strings.Count(res.Stderr, test.Once), res.Stderr)
-			}
-
-			if got := r.fenceRefs(); got != "" {
-				t.Errorf("a refused push left a fence behind: %q", got)
-			}
-		})
-	}
-
-	t.Run("the user's own push is never held to an invalid value or the notice", func(t *testing.T) {
-		user := r.must(r.user(`cd "$REPO"
-git config nitipan.origin.fence maybe
-git config nitipan.origin.atomic false
-echo y >> README
-git commit -qam u
-git push origin main 2>&1
-`))
-
-		if strings.Contains(user.Stdout+user.Stderr, "nitipan.origin") {
-			t.Errorf("the user's own push printed about the keys:\n%s%s", user.Stdout, user.Stderr)
-		}
-	})
 }
 
 type slashRemoteTest struct {

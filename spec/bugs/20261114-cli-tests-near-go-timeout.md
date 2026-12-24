@@ -1,6 +1,8 @@
 # The `internal/cli` test package runs close to go's 10-minute test timeout
 
-**Status:** open
+**Status:** fixed 2026-11-16
+
+**Fixed:** 2026-11-16
 
 **Estimate:** large; non-trivial design decisions. The Fix section lists four options and records no choice. Splitting
 the package moves test helpers and changes the layout. Retiring tests needs a judgment about which contracts another
@@ -36,3 +38,11 @@ This needs a design call. Raising `-timeout` hides the cost and does not fix it,
 - Split the e2e tests into their own package, so the unit tests and each e2e group get their own budget
 - Share rigs and fixtures across table rows, as the fence-mode hook table now does
 - Adopt a per-file budget for the package, per the testing standard's "Per-File Budgets"
+
+## Fix note
+
+NIT-010 brought every test package under 300 s, half of go's default limit, without raising `-timeout`. The audit retired
+three rig tests whose contracts other tests own. Five tables now share one rig and restore it for each row. The shell rig
+tests moved into `internal/cli/e2e/githook` and `internal/cli/e2e/push`, each its own test package with its own timeout.
+The helpers they share are in `internal/cli/clitest`. `go test -race -count=1` took 216 s for `internal/cli`, 119 s for
+the githook package, and 115 s for the push package. The proposal's As built blocks hold the details.

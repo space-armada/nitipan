@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/space-armada/nitipan/internal/cli/clitest"
 	"github.com/space-armada/nitipan/internal/gitfence"
 	"github.com/space-armada/nitipan/internal/lease"
 	"github.com/space-armada/nitipan/internal/proc/proctest"
@@ -22,14 +23,12 @@ import (
 
 const (
 	selfPID = 100
-	tester  = "tester"
+	tester  = clitest.Tester
 )
 
 var testMachine = record.Machine{Host: "laptop", ID: "machine-1"}
 
-func startOf(pid int) record.ProcessStart {
-	return record.ProcessStart{Platform: record.PlatformDarwin, Sec: int64(pid)}
-}
+func startOf(pid int) record.ProcessStart { return clitest.StartOf(pid) }
 
 // fakeFinder reports the listed directories as checkout boundaries.
 type fakeFinder map[string]bool
