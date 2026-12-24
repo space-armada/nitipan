@@ -2,17 +2,17 @@
 
 **Status:** open
 
-**Estimate:** small; one open design decision, the regression test's shape. The fix stays in
-`internal/node/helpers_test.go` and `internal/node/lease_test.go`. A bug sweep's design critic disputed the triage's
-"no open design decisions". The test shape in the triage notes below cannot fail reliably before the fix. A check
-that `blockRenewals(true)` "has not returned" can pass on unfixed code when the goroutine has not run yet. Waiting for
-the return instead hangs once the fix is in. The options:
+**Estimate:** small; every decision resolved as trivial. The fix stays in `internal/node/helpers_test.go` and
+`internal/node/lease_test.go`. A bug sweep's design critic disputed the earlier "no open design decisions". The test shape
+in the triage notes below cannot fail reliably before the fix. A check that `blockRenewals(true)` "has not returned" can
+pass on unfixed code when the goroutine has not run yet. Waiting for the return instead hangs once the fix is in.
 
-- A wait point in the rig. The drain loop signals a `parked` channel before it waits, and the test selects on `done`
-  against `parked`. No timer is needed. The wait point does not exist on unfixed code, so it must land first as a
-  no-op for the test to fail before the fix.
-- An assertion on the outcome, with polling like the existing `eventually` helper. It leaves a small race.
-- Record that the race cannot be reproduced deterministically, and that the test pins the fix, not the bug.
+The test shape is settled on a wait point in the rig. The other two options are worse on correctness. Polling the outcome
+leaves a small race. Recording that the race cannot be reproduced gives up a deterministic proof that the code allows.
+
+- The drain loop signals a `parked` channel before it waits, and the test selects on `done` against `parked`. No timer is
+  needed.
+- The wait point does not exist on unfixed code, so it must land first as a no-op for the test to fail before the fix.
 
 The critic also found these points about the fix, none of them a design call:
 

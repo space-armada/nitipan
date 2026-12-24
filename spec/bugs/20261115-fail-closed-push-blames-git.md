@@ -2,6 +2,31 @@
 
 **Status:** open
 
+**Estimate:** small if the siblings stay out, medium if they come in; one open design decision, the sibling scope.
+`failClosedPush` is shared. `pushOnce` and `pushWithoutFence` in `push.go` call it before git runs. `leaseCheckPush`
+and the pre-push path in `prepush.go` call it from inside the hook, where "git refused" is accurate. The fix gives the
+helper the wording to use, so the pusher says nitipan refused and the hook keeps saying git refused. A caller-chosen
+subject follows the pattern at `githook.go:168`. No test pins either message today. The regression test is new.
+
+A bug sweep's design critic found this decision open:
+
+- The sibling scope. Other texts reach the pusher before git runs and still say git refused. They share code with the
+  hook the same way. They are the `verifyUncovered` text at `push.go:256`, duplicated at `prepush.go:196`, and
+  `undecodableText` at `fencepush.go:474`. They are also `refusalTexts` and `higherTokenText` at `fencepush.go:412`
+  through `fencepush.go:440`, and the `leaseCheck` text at `fencepush.go:403`. Fixing them here brings in
+  `fencepush.go`, and `docs/operations/troubleshooting.md:360` quotes the `higherTokenText` wording. Leaving them out
+  needs its own bug. The texts at `prepush.go:257`, `prepush.go:260`, and `prepush.go:298` are hook-only and stay as
+  they are.
+
+The critic also noted these for whoever fixes it:
+
+- The regression test needs a held lease or fence refs on the remote. Otherwise `analyze` returns early at
+  `fencepush.go:208`, and git pushes. The test should assert that the remote ref did not move, not only the wording.
+- "nitipan did not push, because nitipan could not work out which paths it touches" repeats the subject. The exact text
+  is still free.
+- Not confirmed: `analyze` also fails in `pusherKeys` at `fencepush.go:201` and in `rootsFor` at `fencepush.go:233`.
+  `failClosedPush` labels both as path analysis on both paths. A `pusherKeys` failure is not path analysis.
+
 ## Observed
 
 `failClosedPush` in `internal/cli/push.go` words both of its errors as "git refused to push, because ...". It runs when
