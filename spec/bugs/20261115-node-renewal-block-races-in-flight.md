@@ -1,10 +1,12 @@
 # The node lease rig's renewal block lets an in-flight renewal through
 
-**Status:** open
+**Status:** fixed 2026-11-15
 
-**Estimate:** small; every decision resolved as trivial. The fix stays in `internal/node/helpers_test.go` and
-`internal/node/lease_test.go`. A bug sweep's design critic disputed the earlier "no open design decisions". The test shape
-in the triage notes below cannot fail reliably before the fix. A check that `blockRenewals(true)` "has not returned" can
+**Fixed:** 2026-11-15
+
+**Estimate:** medium; every decision resolved as trivial. The fix stays in `internal/node/helpers_test.go` and
+`internal/node/lease_test.go`. The `rig` is a shared helper that several test files use. A bug sweep's design critic
+disputed the earlier "no open design decisions". The test shape in the triage notes below cannot fail reliably before the fix. A check that `blockRenewals(true)` "has not returned" can
 pass on unfixed code when the goroutine has not run yet. Waiting for the return instead hangs once the fix is in.
 
 The test shape is settled on a wait point in the rig. The other two options are worse on correctness. Polling the outcome
@@ -26,6 +28,15 @@ The critic also found these points about the fix, none of them a design call:
   would block nothing and wait on a zero count. No caller does that today. Sharing the intercept and counter behind one
   pointer would make the mistake impossible. The `mailPair` wrapper in `mail_test.go` reads the intercept too, without
   counting.
+
+## Fix note
+
+The rig now holds a shared gate with the intercept, an in-flight count of `/v1/renew` requests, and a `parked` wait
+point. The count rises before the intercept check and drops in a `defer`, so the 503 path is counted too. `newOtherNode`
+shares the same gate. `blockRenewals(true)` waits, bounded at 5 seconds, until the count is zero. On timeout it reports
+with `Errorf`. Files: `internal/node/helpers_test.go` and `internal/node/lease_test.go`. The regression test is
+`TestBlockingRenewalsWaitsForARenewalAlreadyInFlight`. It failed before the drain was written and passes with
+`-count=20`. The full `make test` passes.
 
 ## Observed
 
