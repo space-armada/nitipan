@@ -67,16 +67,19 @@ func hiddenWorld(t *testing.T) *authzWorld {
 	t.Helper()
 
 	w := newAuthzWorld(t, true)
-	w.claimAs(t, w.uNode, "LU", wire.ReachUser, svcName("svc/a"), "hu", w.u.UserLabel)
+	w.claimAs(t, w.uNode, "LU", wire.ReachUser, svcName("svc/a"), "u1", w.u.UserLabel)
 
 	return w
 }
 
 // wantNothingOfLU fails when the text names U's lease, holder, node, user, or the lease's path.
+//
+// The holder's names carry a digit because the text also holds random labels. Those are made of words,
+// and a label such as "dutch-humble" contains "h-hu".
 func wantNothingOfLU(t *testing.T, w *authzWorld, what string, text []byte) {
 	t.Helper()
 
-	for _, leak := range []string{"LU", "h-hu", "s-hu", w.uLabel, w.u.UserLabel, w.u.Email, "machine-u", "svc/a"} {
+	for _, leak := range []string{"LU", "h-u1", "s-u1", w.uLabel, w.u.UserLabel, w.u.Email, "machine-u", "svc/a"} {
 		if bytes.Contains(text, []byte(leak)) {
 			t.Errorf("%s names %q of U's hidden lease: %s", what, leak, text)
 		}
@@ -213,7 +216,7 @@ func TestAnOverlapReportShowsNoMirrorTheAskerCannotDiscover(t *testing.T) {
 			w := newAuthzWorld(t, true)
 			entries := svcName("svc/a")
 
-			w.h.snapshot(w.uNode, machineMirror(t, "MU", "hu", &wire.Derived{State: wire.DerivedOK, Derivation: 1, Entries: entries}, "/src/svc/a"))
+			w.h.snapshot(w.uNode, machineMirror(t, "MU", "u1", &wire.Derived{State: wire.DerivedOK, Derivation: 1, Entries: entries}, "/src/svc/a"))
 
 			res, raw := w.claimRaw(t, w.vNode, "LV", reach, entries, "v", w.v.UserLabel)
 			if res.Code != wire.CodeGranted || len(res.Overlaps) != 0 || bytes.Contains(raw, []byte("MU")) {
