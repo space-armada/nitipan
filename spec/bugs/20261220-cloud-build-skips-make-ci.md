@@ -1,6 +1,6 @@
 # Cloud Build runs go vet and go test instead of make ci
 
-**Status:** open
+**Status:** fixed
 
 ## Observed
 
@@ -31,5 +31,5 @@ NIT-012 M2 adds an image build to the same file. NIT-012 M4's check that "Cloud 
 runs `make ci`.
 
 As of 2026-12-23, `cloudbuild.yaml` runs `make ci` in `golang:1.27-trixie`, as root, and the stale header lines are gone. Five
-`internal/cli` tests skip there, since root ignores file and directory modes. No build has run it yet. The confirming run
-is NIT-012 M4's "Cloud Build passes".
+`internal/cli` tests skip there, since root ignores file and directory modes. Cloud Build has
+passed with `make ci` on pull requests and on main since 2026-12-30.
