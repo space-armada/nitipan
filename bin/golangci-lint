@@ -8,7 +8,7 @@ GOBIN_VERSION="v2.15.0"
 # Analyzers built with an older Go cannot load a newer standard library, so the cache is keyed by
 # the toolchain. A Go upgrade rebuilds the tool.
 GO_VERSION=$(go env GOVERSION)
-CACHE_DIR="./.cache/${GO_VERSION}"
+CACHE_DIR="$(cd "$(dirname "$0")/.." && pwd)/.cache/${GO_VERSION}"
 CACHE_BIN="${CACHE_DIR}/${GOBIN_NAME}-${GOBIN_VERSION}"
 
 if [ ! -d "${CACHE_DIR}" ]; then
