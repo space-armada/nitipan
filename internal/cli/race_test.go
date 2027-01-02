@@ -41,6 +41,19 @@ func TestMain(m *testing.M) {
 		os.Exit(runRaceChild(idx))
 	}
 
+	// Every process that these tests start inherits this, such as the race children and the git hooks.
+	// This process has already read its own setting, so its own exit still sleeps.
+	//
+	// As in clitest's rig, zero skips the race detector's one-second sleep at exit. Races after a process
+	// exits are then not reported. Measured on Cloud Build on 2027-01-02, this package went from between
+	// 160s and 186s to an average of 134s over 12 runs, so it saves roughly 25 to 50 seconds of a build.
+	//
+	// If these tests become flakier, removing this is on the table. Weigh how often a flake forces another
+	// build against the time that each build saves.
+	if err := os.Setenv("GORACE", "atexit_sleep_ms=0"); err != nil {
+		panic(err)
+	}
+
 	os.Exit(m.Run())
 }
 

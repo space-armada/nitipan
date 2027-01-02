@@ -1,6 +1,6 @@
 # The lint wrapper's cache follows the working directory
 
-**Status:** open
+**Status:** fixed
 
 ## Observed
 
