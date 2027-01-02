@@ -1,4 +1,5 @@
-FROM golang:1.27-trixie AS build
+# Keep this Go version equal to the CI image's in cloudbuild.yaml.
+FROM golang:1.27.5-trixie AS build
 
 WORKDIR /src
 

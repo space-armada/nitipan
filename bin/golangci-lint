@@ -3,13 +3,24 @@ set -euo pipefail
 
 GOBIN_NAME="golangci-lint"
 GOBIN_PKG="github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
-GOBIN_VERSION="v2.15.0"
+GOBIN_VERSION="v2.16.0"
 
 # Analyzers built with an older Go cannot load a newer standard library, so the cache is keyed by
 # the toolchain. A Go upgrade rebuilds the tool.
 GO_VERSION=$(go env GOVERSION)
 CACHE_DIR="$(cd "$(dirname "$0")/.." && pwd)/.cache/${GO_VERSION}"
 CACHE_BIN="${CACHE_DIR}/${GOBIN_NAME}-${GOBIN_VERSION}"
+
+# The CI image, ripta/go-ci, carries the linter already built. It is used only when its version and its
+# Go both match. Otherwise the linter is compiled below, so a version bump here works before the image
+# catches up.
+PREBUILT_BIN="/usr/local/bin/${GOBIN_NAME}"
+if [ -x "${PREBUILT_BIN}" ]; then
+  PREBUILT_VERSION=$("${PREBUILT_BIN}" version 2>/dev/null || true)
+  if [[ "${PREBUILT_VERSION}" == *"version ${GOBIN_VERSION#v} built with ${GO_VERSION} "* ]]; then
+    exec "${PREBUILT_BIN}" "$@"
+  fi
+fi
 
 if [ ! -d "${CACHE_DIR}" ]; then
   mkdir -p "${CACHE_DIR}"

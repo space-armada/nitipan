@@ -4,11 +4,13 @@
 # - Push checks the trigger's name as well as the branch, so that under this file as committed only
 #   nitipan-main pushes. A pull request build runs its own copy of the file.
 # - Do not give _PR_NUMBER a default. It would override the value the pull request trigger provides.
+# - The CI image is golang plus golangci-lint, from ripta/go-ci. Keep its Go version equal to the one
+#   in the Dockerfile, so that the tests run on the Go that builds the image.
 # - Logs go only to Cloud Logging. The pull request service account cannot write to the log bucket.
 
 steps:
   - id: CI
-    name: 'golang:1.27-trixie'
+    name: 'gcr.io/$PROJECT_ID/go-ci:v1.27.5'
     entrypoint: 'make'
     args: ['ci']
 
