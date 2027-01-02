@@ -192,6 +192,19 @@ func copyInto(t *testing.T, src, dst string) {
 func (r *Rig) env(extra ...string) []string {
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
+
+		// A race-enabled program sleeps for a second when it exits with status 0, to catch races in
+		// goroutines that are still running. These tests start the nitipan command many times, so the
+		// sleeps add up. Zero skips them. Races before the exit are still reported. Races after it are not.
+		//
+		// Measured on Cloud Build on 2027-01-02, this saves about 1 minute of a 5.5-minute test phase,
+		// from 336s to between 263s and 295s. e2e/githook went from about 110s to 11s, and e2e/push from
+		// about 95s to 16s.
+		//
+		// If these tests become flakier, removing this line is on the table. Weigh how often a flake
+		// forces another build against the minute that each build saves.
+		"GORACE=atexit_sleep_ms=0",
+
 		"HOME=" + r.Home,
 		"ROOT=" + r.Root,
 		"REPO=" + r.Repo,
