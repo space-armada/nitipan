@@ -33,3 +33,4 @@ Each bug is a file named `YYYYMMDD-short-name.md`, where the date is when the bu
 | [20261223-broker-writes-store-before-refusing-its-directory](20261223-broker-writes-store-before-refusing-its-directory.md) | The broker writes its store, and migrates an old one, before it refuses the store's directory | open |
 | [20261223-forget-advice-takes-over-a-coworkers-machine](20261223-forget-advice-takes-over-a-coworkers-machine.md) | The advice printed after `broker forget` binds a coworker's machine to the owner | open |
 | [20261223-lint-wrapper-cache-follows-the-working-directory](20261223-lint-wrapper-cache-follows-the-working-directory.md) | `bin/golangci-lint` keeps its cache relative to the working directory | fixed |
+| [20270102-node-and-who-tests-flake-under-load](20270102-node-and-who-tests-flake-under-load.md) | A node mail test and a `who` test each failed once when the suite ran under extra load | open |

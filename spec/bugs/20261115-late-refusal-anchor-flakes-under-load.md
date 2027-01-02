@@ -32,6 +32,11 @@ On 2026-11-15 this failed 5 times in 60 runs at `wide_test.go:540` with the same
 to 1.6 s. The failure is intermittent, so a single run or a short `-count` can pass. The timing cause above is still a
 reading of the code. No run has shown the order of events directly.
 
+On 2027-01-02, a sweep on a 2-CPU Cloud Build machine ran `internal/cli` as 1, 2, and 4 processes beside the other
+packages, 12 times each. This test failed in 3 of the 12 runs with 4 processes, and in none of the others.
+`TestRetriedReleaseAfterALostReplyStillReleasesACreatedAnchor` in the same file failed in 2 of those 3 runs. It also sets
+`handoffWait` to 300 ms. Its failure messages were not kept, so a shared cause is not confirmed.
+
 ## Fix
 
 Order the test on completion signals instead of real-time margins. One design call is open: how the test learns that
